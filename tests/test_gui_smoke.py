@@ -15,6 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
 
 try:
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
     HAVE_QT = True
@@ -56,12 +57,39 @@ class WindowTests(Base):
         self.app.processEvents()
         self.assertEqual(self.window.proxy.rowCount(), 1)
 
+        # details follow the selected row
         self.window.table.selectRow(0)
         self.app.processEvents()
         self.window._on_selection()
-        self.assertEqual(len(self.window._selected_rows()), 1)
-        details = self.window.details.toPlainText()
-        self.assertIn("test-patch", details)
+        self.assertIn("test-patch", self.window.details.toPlainText())
+
+        # actions follow the checkboxes, not the selection
+        self.assertEqual(self.window._checked_rows(), [])
+        self.assertEqual(
+            self.window.action_apply.toolTip(), "Tick the patches you want to apply"
+        )
+
+        self.window.model.set_checked({result.rows[0].id})
+        self.assertEqual(len(self.window._checked_rows()), 1)
+        self.assertIn("administrator", self.window.action_apply.toolTip())
+
+    def test_checkbox_toggle_via_model(self):
+        result = scanner.scan(self.lib, self.window._install(), None)
+        self.window.model.set_rows(result.rows)
+        row = result.rows[0]
+        index = self.window.model.index(0, 0)
+        self.assertEqual(self.window.model.data(index, Qt.CheckStateRole), Qt.Unchecked)
+        self.window.model.setData(index, Qt.Checked, Qt.CheckStateRole)
+        self.assertEqual(self.window.model.checked_ids(), {row.id})
+        self.window.model.setData(index, Qt.Unchecked, Qt.CheckStateRole)
+        self.assertEqual(self.window.model.checked_ids(), set())
+
+    def test_checked_rows_survive_rescan_only_if_still_present(self):
+        result = scanner.scan(self.lib, self.window._install(), None)
+        self.window.model.set_rows(result.rows)
+        self.window.model.set_checked({result.rows[0].id, "gone"})
+        self.window.model.set_rows(result.rows)
+        self.assertEqual(self.window.model.checked_ids(), {result.rows[0].id})
 
     def test_incompatible_recipe_is_reported(self):
         path = make_bound_recipe(self.lib)

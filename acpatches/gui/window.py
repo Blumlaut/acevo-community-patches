@@ -131,7 +131,7 @@ class MainWindow(QMainWindow):
         self.table = QTableView()
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
-        self.table.sortByColumn(0, Qt.AscendingOrder)
+        self.table.sortByColumn(1, Qt.AscendingOrder)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setAlternatingRowColors(True)
@@ -139,13 +139,15 @@ class MainWindow(QMainWindow):
         self.table.verticalHeader().setDefaultSectionSize(30)
         header = self.table.horizontalHeader()
         header.setMinimumSectionSize(120)
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.Interactive)
+        header.setSectionResizeMode(3, QHeaderView.Fixed)
         header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.table.setColumnWidth(3, 150)
+        self.table.setColumnWidth(0, 34)
+        self.table.setColumnWidth(3, 78)
         self.table.selectionModel().selectionChanged.connect(self._on_selection)
+        self.model.dataChanged.connect(lambda *_: self._update_actions())
 
         self.details = QTextBrowser()
         self.details.setOpenExternalLinks(False)
@@ -163,9 +165,16 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(12, 12, 12, 8)
         layout.setSpacing(8)
         layout.addLayout(banner_row)
+        self.select_all = QPushButton("Select all")
+        self.select_all.clicked.connect(self._select_all)
+        self.select_none = QPushButton("Clear")
+        self.select_none.clicked.connect(lambda: self.model.set_checked(set()))
+
         filter_row = QHBoxLayout()
         filter_row.addWidget(self.search, 2)
         filter_row.addWidget(self.filter_box, 0)
+        filter_row.addWidget(self.select_all, 0)
+        filter_row.addWidget(self.select_none, 0)
         layout.addLayout(filter_row)
         layout.addWidget(splitter, 1)
         self.setCentralWidget(central)
@@ -193,11 +202,11 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.action_scan)
         toolbar.addSeparator()
 
-        self.action_apply = QAction("Apply selected", self)
+        self.action_apply = QAction("Apply checked", self)
         self.action_apply.triggered.connect(self._apply)
         toolbar.addAction(self.action_apply)
 
-        self.action_revert = QAction("Revert selected", self)
+        self.action_revert = QAction("Revert checked", self)
         self.action_revert.triggered.connect(self._revert)
         toolbar.addAction(self.action_revert)
         toolbar.addSeparator()
@@ -226,8 +235,12 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool, message: str = "") -> None:
         self._busy = busy
         self.progress.setVisible(busy)
-        for action in (self.action_scan, self.action_apply, self.action_revert):
-            action.setEnabled(not busy and action is not self.action_apply)
+        self.action_scan.setEnabled(not busy)
+        self.select_all.setEnabled(not busy)
+        self.select_none.setEnabled(not busy)
+        if busy:
+            self.action_apply.setEnabled(False)
+            self.action_revert.setEnabled(False)
         if busy:
             self.statusBar().showMessage(message, 0)
         else:
@@ -264,6 +277,7 @@ class MainWindow(QMainWindow):
         self._update_summary()
         self._update_banner()
         self._on_selection()
+        self._update_actions()
         if result.errors:
             self.statusBar().showMessage("; ".join(result.errors), 12000)
 
@@ -325,38 +339,51 @@ class MainWindow(QMainWindow):
         kinds = FILTERS[index][1] if 0 <= index < len(FILTERS) else None
         self.proxy.set_kinds(kinds)
 
-    def _selected_rows(self) -> list[scanner.PatchRow]:
-        rows: list[scanner.PatchRow] = []
-        seen = set()
-        for index in self.table.selectionModel().selectedRows():
-            row = self.model.row_at(index)
-            if row is not None and row.id not in seen:
-                seen.add(row.id)
-                rows.append(row)
-        return rows
+    def _checked_rows(self) -> list[scanner.PatchRow]:
+        checked = self.model.checked_ids()
+        return [row for row in self.model._rows if row.id in checked]
+
+    def _select_all(self) -> None:
+        self.model.set_checked({row.id for row in self.model._rows if row.actionable})
 
     def _on_selection(self, *_) -> None:
-        rows = self._selected_rows()
-        can_write = is_elevated() and not self.result.game_running
-        self.action_apply.setEnabled(
-            not self._busy and can_write and any(row.actionable for row in rows)
-        )
-        self.action_revert.setEnabled(
-            not self._busy and can_write and any(row.revertible for row in rows)
-        )
-        for action, rows_of_interest, verb in (
-            (self.action_apply, [r for r in rows if r.actionable], "apply"),
-            (self.action_revert, [r for r in rows if r.revertible], "revert"),
-        ):
-            if action.isEnabled():
-                action.setToolTip("")
-            elif rows and rows_of_interest:
-                action.setToolTip(
-                    "Close the game and run as administrator" if not can_write else ""
-                )
-            else:
-                action.setToolTip(f"Select a patch that can be {verb}ed")
+        self._update_actions()
+        rows = []
+        for index in self.table.selectionModel().selectedRows():
+            row = self.model.row_at(index)
+            if row is not None and row not in rows:
+                rows.append(row)
         self._render_details(rows)
+
+    def _update_actions(self) -> None:
+        rows = self._checked_rows()
+        can_write = is_elevated() and not self.result.game_running
+        apply_ready = any(row.actionable for row in rows)
+        revert_ready = any(row.revertible for row in rows)
+
+        self.action_apply.setEnabled(not self._busy and can_write and apply_ready)
+        self.action_revert.setEnabled(not self._busy and can_write and revert_ready)
+
+        if self._busy:
+            return
+        if not rows:
+            self.action_apply.setToolTip("Tick the patches you want to apply")
+            self.action_revert.setToolTip("Tick the patches you want to revert")
+        elif not can_write:
+            reason = (
+                "Close Assetto Corsa EVO first"
+                if self.result.game_running
+                else "Run as administrator to change game files"
+            )
+            self.action_apply.setToolTip(reason)
+            self.action_revert.setToolTip(reason)
+        else:
+            self.action_apply.setToolTip(
+                "" if apply_ready else "None of the ticked patches can be applied"
+            )
+            self.action_revert.setToolTip(
+                "" if revert_ready else "None of the ticked patches can be reverted"
+            )
 
     def _render_details(self, rows: list[scanner.PatchRow]) -> None:
         if not rows:
@@ -440,7 +467,7 @@ class MainWindow(QMainWindow):
         return message.clickedButton() is confirm
 
     def _apply(self) -> None:
-        rows = [row for row in self._selected_rows() if row.actionable]
+        rows = [row for row in self._checked_rows() if row.actionable]
         if not rows:
             return
         install = self._install()
@@ -481,7 +508,7 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def _revert(self) -> None:
-        rows = [row for row in self._selected_rows() if row.revertible]
+        rows = [row for row in self._checked_rows() if row.revertible]
         if not rows:
             return
         install = self._install()

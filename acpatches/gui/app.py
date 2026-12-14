@@ -82,8 +82,10 @@ def main(argv: list[str] | None = None) -> int:
         app.processEvents()
         if result.rows:
             window.table.selectRow(0)
+            window.model.set_checked({result.rows[0].id})
             app.processEvents()
             window._on_selection()
+            window._update_actions()
         print(f"patch dir : {patch_dir}")
         print(f"game dir  : {result.game_dir or '(not found)'}")
         print(f"build     : {result.build or '-'}")
