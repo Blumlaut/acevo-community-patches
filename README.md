@@ -1,6 +1,6 @@
 # AC Evo Community Patches
 
-Small tweaks for **Assetto Corsa EVO** — with a switch to turn them off again.
+Small tweaks for **Assetto Corsa EVO**.
 
 ![The app](docs/images/app-light.png)
 
@@ -10,15 +10,11 @@ A handful of community-made tweaks for Assetto Corsa EVO in one small app. You p
 ones you want, press a button, and they are on. Change your mind, press another button,
 and everything is back to normal.
 
-Nothing is permanent: the app keeps a copy of every original file it touches, and puts
-them back exactly as they were.
-
 ## Download and run
 
 1. Download the latest release:
    **[ACEVO-Community-Patches-win64.zip](https://github.com/Blumlaut/acevo-community-patches/releases/latest/download/ACEVO-Community-Patches-win64.zip)**
-2. Unzip it anywhere you like — for example your Desktop. (Don't put it in the game
-   folder.)
+2. Unzip it anywhere you like (Don't put it in the game folder.)
 3. Open **`ACEVO-Community-Patches.exe`**.
 4. If Windows asks whether to allow the app to make changes, choose **Yes**. It needs
    that permission to write into the game folder, and only when you apply something.
@@ -26,19 +22,16 @@ them back exactly as they were.
 There is nothing else to install. The game folder is found automatically through Steam;
 if it isn't, the app will let you point at it once and remembers it.
 
-> Windows may warn that the app is from an unrecognised publisher, because the download is
-> not code-signed. Choose **More info → Run anyway** if you are comfortable with that.
+> Windows may warn that the app is from an unrecognised publisher, because the code is not signed. Choose **More info → Run anyway** if you are comfortable with that.
 
 ## Using it
 
 1. **Tick** the patches you want on the left.
-2. Look at the panel on the right — it tells you exactly what the patch changes.
-3. If the patch has options, adjust them on the right before applying.
-4. Press **Apply checked** and confirm.
-5. To undo, tick the patch again and press **Revert checked**.
+2. If the patch has options, adjust them on the right before applying.
+3. Press **Apply checked** and confirm.
+4. To undo, tick the patch again and press **Revert checked**.
 
-Close the game before applying or reverting, otherwise Steam and Windows keep the files
-locked.
+Close the game before applying or reverting.
 
 <details>
 <summary>Dark theme, if you prefer</summary>
@@ -47,7 +40,7 @@ locked.
 
 </details>
 
-## The patches
+## Patches
 
 | Patch | What it does |
 | --- | --- |
@@ -56,10 +49,6 @@ locked.
 | **Walk mode: left-click zoom** | While walking (F9), hold the left mouse button to zoom in. Only works while the game window is active. |
 | **Free roam map: driver numbers in the player list** | The Players tab of the free-roam map shows each driver's car number next to their name. |
 | **Mute force feedback in walk mode and free camera** | While walking (F9) or using the free camera, the steering wheel stops receiving force feedback. |
-
-Each patch says which game version it was made for. If your game has updated, the patch
-is shown as **Different game version** and won't apply — better than half-applying
-something that no longer fits.
 
 ## If something goes wrong
 
