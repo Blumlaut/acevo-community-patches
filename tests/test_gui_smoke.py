@@ -22,7 +22,7 @@ try:
 except Exception:  # pragma: no cover - depends on the environment
     HAVE_QT = False
 
-from acpatches import engine
+from acpatches import engine, presets
 from acpatches.gui import scanner
 from test_core import Base
 
@@ -36,9 +36,16 @@ class WindowTests(Base):
         from acpatches.gui.window import MainWindow
 
         self.theme = theme.apply_theme(self.app, "dark")
-        self.recipe(anchors=[scanner_anchor()], guards=["34 01", "83 C4 28 C3"])
+        self._base_recipe = self.recipe(
+            anchors=[scanner_anchor()], guards=["34 01", "83 C4 28 C3"]
+        )
         self.window = MainWindow(
-            self.lib, str(self.game), self.theme, install=self.install, autoscan=False
+            self.lib,
+            str(self.game),
+            self.theme,
+            install=self.install,
+            autoscan=False,
+            preset_path=self.root / "presets.json",
         )
         self.window.resize(1080, 660)
         self.window.show()
@@ -155,6 +162,115 @@ class WindowTests(Base):
         resolved = self.window._recipe_with_values(row)
         self.assertEqual(resolved.values, {"value": 2.25})
         self.assertEqual(resolved.changes[0].patch, struct.pack("<f", 2.25))
+
+    def test_presets_save_restore_and_delete(self):
+        import json
+
+        from acpatches import recipe as recipemod
+
+        folder = self.lib / "param"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "param",
+                    "name": "param",
+                    "version": "1.0.0",
+                    "parameters": [
+                        {
+                            "id": "value",
+                            "label": "Value",
+                            "type": "float",
+                            "default": 1.5,
+                            "min": 0.0,
+                            "max": 3.0,
+                            "step": 0.25,
+                        }
+                    ],
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "file": "AssettoCorsaEVO.exe",
+                            "offset": 0,
+                            "expect": "90 90 90 90",
+                            "patch": [{"param": "value", "as": "float32le"}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        param = recipemod.load_recipe(folder / "recipe.json")
+        base = self.window._install()
+        rows = [
+            scanner.PatchRow(self._base_recipe, scanner.KIND_APPLICABLE),
+            scanner.PatchRow(param, scanner.KIND_APPLICABLE, values=dict(param.values)),
+        ]
+        self.window.result = scanner.ScanResult(patch_dir=self.lib, rows=rows)
+        self.window.model.set_rows(rows)
+        self.window.model.set_checked({"test-patch", "param"})
+        self.window._param_values["param"] = {"value": 2.25}
+
+        self.assertTrue(self.window._save_preset("Track day", confirm=False))
+        self.assertEqual(
+            presets.load(self.window.preset_path),
+            {
+                "Track day": {
+                    "test-patch": {},
+                    "param": {"value": 2.25},
+                }
+            },
+        )
+        self.assertEqual(self.window.preset_box.currentText(), "Track day")
+
+        self.window.model.set_checked({"test-patch"})
+        self.window._param_values["param"] = {"value": 1.0}
+        self.assertTrue(self.window._load_preset("Track day"))
+        self.assertEqual(self.window.model.checked_ids(), {"test-patch", "param"})
+        self.assertEqual(self.window._param_values["param"], {"value": 2.25})
+        self.assertAlmostEqual(
+            self.window._recipe_with_values(rows[1]).values["value"], 2.25
+        )
+
+        self.assertTrue(self.window._delete_preset("Track day", confirm=False))
+        self.assertNotIn("Track day", self.window._presets)
+        self.assertEqual(presets.load(self.window.preset_path), {})
+
+    def test_apply_all_and_revert_all_use_all_matching_rows(self):
+        import acpatches.gui.window as window_module
+
+        rows = [
+            scanner.PatchRow(self._base_recipe, scanner.KIND_APPLICABLE),
+            scanner.PatchRow(self._base_recipe, scanner.KIND_APPLIED),
+            scanner.PatchRow(self._base_recipe, scanner.KIND_INCOMPATIBLE),
+        ]
+        # PatchRow.id comes from the recipe; give each a distinct id.
+        for index, row in enumerate(rows):
+            row.recipe = self.recipe(
+                rid=f"p{index}", anchors=[scanner_anchor()], guards=["34 01", "83 C4 28 C3"]
+            )
+        self.window.result = scanner.ScanResult(patch_dir=self.lib, rows=rows)
+        self.window.model.set_rows(rows)
+
+        original_elevated = window_module.is_elevated
+        try:
+            window_module.is_elevated = lambda: True
+            self.window._update_actions()
+            self.assertTrue(self.window.apply_all_button.isEnabled())
+            self.assertTrue(self.window.revert_all_button.isEnabled())
+
+            applied = []
+            reverted = []
+            self.window._apply_rows = lambda picked: applied.extend(picked)
+            self.window._revert_rows = lambda picked: reverted.extend(picked)
+            self.window._apply_all()
+            self.window._revert_all()
+            self.assertEqual([row.id for row in applied], ["p0"])
+            self.assertEqual([row.id for row in reverted], ["p1"])
+        finally:
+            window_module.is_elevated = original_elevated
+            self.window._update_actions()
 
     def test_checkbox_toggle_via_model(self):
         result = scanner.scan(self.lib, self.window._install(), None)

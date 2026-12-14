@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -45,7 +46,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import engine
+from .. import engine, presets
+from ..recipe import RecipeError
 from ..store import Store
 from . import scanner
 from .elevate import is_elevated, relaunch_elevated
@@ -136,6 +138,7 @@ class MainWindow(QMainWindow):
         theme: dict | None = None,
         install=None,
         autoscan: bool = True,
+        preset_path: pathlib.Path | str | None = None,
     ):
         super().__init__()
         self.setWindowTitle("AC Evo Community Patches")
@@ -149,6 +152,15 @@ class MainWindow(QMainWindow):
         self._injected_install = install
         self.pool = QThreadPool.globalInstance()
         self._busy = False
+        self.preset_path = (
+            pathlib.Path(preset_path) if preset_path else presets.default_path()
+        )
+        self._presets: dict[str, dict[str, dict]] = {}
+        self._preset_error = ""
+        try:
+            self._presets = presets.load(self.preset_path)
+        except (presets.PresetError, OSError) as exc:
+            self._preset_error = str(exc)
 
         self.model = PatchTableModel(self.theme_colors.get("status", {}))
         self.proxy = FilterProxy()
@@ -156,6 +168,7 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._build_actions()
+        self._reload_presets()
         if autoscan:
             self.refresh()
 
@@ -257,6 +270,29 @@ class MainWindow(QMainWindow):
         filter_row.addWidget(self.select_all, 0)
         filter_row.addWidget(self.select_none, 0)
         layout.addLayout(filter_row)
+
+        self.preset_box = QComboBox()
+        self.preset_box.setMinimumWidth(150)
+        self.preset_box.setMaximumWidth(280)
+        self.preset_box.setToolTip("Choose a saved preset")
+        self.preset_load = QPushButton("Load")
+        self.preset_load.setToolTip("Load the selected preset's patches and options")
+        self.preset_load.clicked.connect(self._load_selected_preset)
+        self.preset_save = QPushButton("Save preset…")
+        self.preset_save.setToolTip("Save the ticked patches and their options as a preset")
+        self.preset_save.clicked.connect(self._save_preset_dialog)
+        self.preset_delete = QPushButton("Delete")
+        self.preset_delete.setToolTip("Delete the selected preset")
+        self.preset_delete.clicked.connect(self._delete_selected_preset)
+        preset_row = QHBoxLayout()
+        preset_row.addWidget(QLabel("Presets:"))
+        preset_row.addWidget(self.preset_box, 0)
+        preset_row.addWidget(self.preset_load, 0)
+        preset_row.addWidget(self.preset_save, 0)
+        preset_row.addWidget(self.preset_delete, 0)
+        preset_row.addStretch(1)
+        layout.addLayout(preset_row)
+
         layout.addWidget(splitter, 1)
         layout.addWidget(self._build_action_bar())
         self.setCentralWidget(central)
@@ -322,6 +358,16 @@ class MainWindow(QMainWindow):
         self.revert_button.setMinimumWidth(150)
         self.revert_button.clicked.connect(self._revert)
 
+        self.apply_all_button = QPushButton("Apply all")
+        self.apply_all_button.setMinimumHeight(40)
+        self.apply_all_button.setToolTip("Apply every patch that is ready")
+        self.apply_all_button.clicked.connect(self._apply_all)
+
+        self.revert_all_button = QPushButton("Revert all")
+        self.revert_all_button.setMinimumHeight(40)
+        self.revert_all_button.setToolTip("Revert every applied patch")
+        self.revert_all_button.clicked.connect(self._revert_all)
+
         self.rescan_button = QPushButton("Rescan")
         self.rescan_button.setMinimumHeight(40)
         self.rescan_button.clicked.connect(self.refresh)
@@ -332,6 +378,8 @@ class MainWindow(QMainWindow):
 
         row.addWidget(self.apply_button)
         row.addWidget(self.revert_button)
+        row.addWidget(self.apply_all_button)
+        row.addWidget(self.revert_all_button)
         row.addStretch(1)
         row.addWidget(self.rescan_button)
         row.addWidget(self.folder_button)
@@ -346,13 +394,10 @@ class MainWindow(QMainWindow):
         self.select_all.setEnabled(not busy)
         self.select_none.setEnabled(not busy)
         if busy:
-            self.action_apply.setEnabled(False)
-            self.action_revert.setEnabled(False)
-        self._sync_buttons()
-        if busy:
             self.statusBar().showMessage(message, 0)
         else:
             self.statusBar().clearMessage()
+        self._update_actions()
 
     def _install(self):
         if self._injected_install is not None:
@@ -483,29 +528,71 @@ class MainWindow(QMainWindow):
         can_write = is_elevated() and not self.result.game_running
         apply_ready = any(row.actionable for row in rows)
         revert_ready = any(row.revertible for row in rows)
+        all_apply = [row for row in self.model._rows if row.actionable]
+        all_revert = [row for row in self.model._rows if row.revertible]
 
         self.action_apply.setEnabled(not self._busy and can_write and apply_ready)
         self.action_revert.setEnabled(not self._busy and can_write and revert_ready)
+        self.apply_all_button.setEnabled(not self._busy and can_write and bool(all_apply))
+        self.revert_all_button.setEnabled(not self._busy and can_write and bool(all_revert))
+
+        has_presets = bool(self._presets)
+        self.preset_box.setEnabled(not self._busy and has_presets)
+        self.preset_load.setEnabled(not self._busy and has_presets)
+        self.preset_delete.setEnabled(not self._busy and has_presets)
+        self.preset_save.setEnabled(
+            not self._busy and any(row.recipe is not None for row in rows)
+        )
 
         if self._busy:
             return
+        reason = (
+            "Close Assetto Corsa EVO first"
+            if self.result.game_running
+            else "Run as administrator to change game files"
+        )
         if not rows:
             self.action_apply.setToolTip("Tick the patches you want to apply")
             self.action_revert.setToolTip("Tick the patches you want to revert")
-        elif not can_write:
-            reason = (
-                "Close Assetto Corsa EVO first"
-                if self.result.game_running
-                else "Run as administrator to change game files"
+            self.apply_all_button.setToolTip(
+                reason
+                if not can_write
+                else (
+                    "Apply every patch that is ready"
+                    if all_apply
+                    else "No patches are ready to apply"
+                )
             )
-            self.action_apply.setToolTip(reason)
-            self.action_revert.setToolTip(reason)
+            self.revert_all_button.setToolTip(
+                reason
+                if not can_write
+                else (
+                    "Revert every applied patch"
+                    if all_revert
+                    else "No patches are applied"
+                )
+            )
+        elif not can_write:
+            for action in (self.action_apply, self.action_revert):
+                action.setToolTip(reason)
+            self.apply_all_button.setToolTip(reason)
+            self.revert_all_button.setToolTip(reason)
         else:
             self.action_apply.setToolTip(
                 "" if apply_ready else "None of the ticked patches can be applied"
             )
             self.action_revert.setToolTip(
                 "" if revert_ready else "None of the ticked patches can be reverted"
+            )
+            self.apply_all_button.setToolTip(
+                "Apply every patch that is ready"
+                if all_apply
+                else "No patches are ready to apply"
+            )
+            self.revert_all_button.setToolTip(
+                "Revert every applied patch"
+                if all_revert
+                else "No patches are applied"
             )
         self._sync_buttons()
 
@@ -674,6 +761,148 @@ class MainWindow(QMainWindow):
         }
         self._render_parameters([row])
 
+    # -- presets ---------------------------------------------------------
+    def _reload_presets(self, select: str | None = None) -> None:
+        current = select if select is not None else self.preset_box.currentText()
+        with QSignalBlocker(self.preset_box):
+            self.preset_box.clear()
+            names = sorted(self._presets)
+            if names:
+                self.preset_box.addItems(names)
+                if current in names:
+                    self.preset_box.setCurrentText(current)
+                else:
+                    self.preset_box.setCurrentIndex(0)
+            else:
+                self.preset_box.addItem("No saved presets")
+        self._update_actions()
+
+    def _selected_preset_name(self) -> str | None:
+        name = self.preset_box.currentText().strip()
+        return name if name in self._presets else None
+
+    def _save_preset(self, name: str, confirm: bool = True) -> bool:
+        rows = [row for row in self._checked_rows() if row.recipe is not None]
+        if not rows:
+            if confirm:
+                QMessageBox.information(
+                    self,
+                    "No patches ticked",
+                    "Tick at least one patch before saving a preset.",
+                )
+            return False
+        clean = name.strip()
+        if not clean:
+            if confirm:
+                QMessageBox.warning(
+                    self, "Preset name", "Enter a name for the preset."
+                )
+            return False
+        if confirm and clean in self._presets:
+            answer = QMessageBox.question(
+                self,
+                "Replace preset",
+                f"A preset called \u201c{clean}\u201d already exists. Replace it?",
+            )
+            if answer != QMessageBox.Yes:
+                return False
+        patches: dict[str, dict] = {}
+        for row in rows:
+            recipe = self._recipe_with_values(row)
+            patches[row.id] = (
+                dict(recipe.values) if recipe is not None and recipe.parameters else {}
+            )
+        try:
+            saved_name = presets.save(clean, patches, self.preset_path)
+            self._presets = presets.load(self.preset_path)
+        except (presets.PresetError, OSError) as exc:
+            QMessageBox.warning(self, "Could not save preset", str(exc))
+            return False
+        self._reload_presets(select=saved_name)
+        self.statusBar().showMessage(
+            f"Saved preset \u201c{saved_name}\u201d ({len(rows)} patch"
+            f"{'es' if len(rows) != 1 else ''}).",
+            5000,
+        )
+        return True
+
+    def _save_preset_dialog(self) -> None:
+        current = self._selected_preset_name() or ""
+        name, ok = QInputDialog.getText(
+            self, "Save preset", "Preset name:", QLineEdit.Normal, current
+        )
+        if not ok:
+            return
+        self._save_preset(name, confirm=True)
+
+    def _load_preset(self, name: str) -> bool:
+        if name not in self._presets:
+            return False
+        saved = self._presets[name]
+        rows_by_id = {row.id: row for row in self.model._rows}
+        present = {patch_id for patch_id in saved if patch_id in rows_by_id}
+        missing = sorted(patch_id for patch_id in saved if patch_id not in rows_by_id)
+        for patch_id, saved_values in saved.items():
+            row = rows_by_id.get(patch_id)
+            if row is None or row.recipe is None:
+                continue
+            if row.recipe.parameters:
+                values = {}
+                for parameter in row.recipe.parameters:
+                    raw = saved_values.get(parameter.id, parameter.default)
+                    try:
+                        values[parameter.id] = parameter.coerce(
+                            raw, f"{row.id}.{parameter.id}"
+                        )
+                    except RecipeError:
+                        values[parameter.id] = parameter.default
+                self._param_values[row.id] = values
+        self.model.set_checked(present)
+        self._on_selection()
+        self._update_actions()
+        message = (
+            f"Loaded preset \u201c{name}\u201d ({len(present)} patch"
+            f"{'es' if len(present) != 1 else ''})."
+        )
+        if missing:
+            message += (
+                f" {len(missing)} patch"
+                f"{'es are' if len(missing) != 1 else ' is'} not available here."
+            )
+        self.statusBar().showMessage(message, 6000)
+        return True
+
+    def _load_selected_preset(self) -> None:
+        name = self._selected_preset_name()
+        if name is not None:
+            self._load_preset(name)
+
+    def _delete_preset(self, name: str, confirm: bool = True) -> bool:
+        if name not in self._presets:
+            return False
+        if confirm:
+            answer = QMessageBox.question(
+                self,
+                "Delete preset",
+                f"Delete preset \u201c{name}\u201d?",
+            )
+            if answer != QMessageBox.Yes:
+                return False
+        try:
+            presets.delete(name, self.preset_path)
+        except (presets.PresetError, OSError) as exc:
+            QMessageBox.warning(self, "Could not delete preset", str(exc))
+            return False
+        self._presets.pop(name, None)
+        self._reload_presets()
+        self.statusBar().showMessage(f"Deleted preset \u201c{name}\u201d.", 4000)
+        return True
+
+    def _delete_selected_preset(self) -> None:
+        name = self._selected_preset_name()
+        if name is not None:
+            self._delete_preset(name, confirm=True)
+
     # -- operations ------------------------------------------------------
     def _confirm(self, rows: list[scanner.PatchRow], verb: str, notes: list[str]) -> bool:
         names = "".join(f"<li>{html.escape(row.name)}</li>" for row in rows)
@@ -703,7 +932,12 @@ class MainWindow(QMainWindow):
         return recipe.with_values(values)
 
     def _apply(self) -> None:
-        rows = [row for row in self._checked_rows() if row.actionable]
+        self._apply_rows([row for row in self._checked_rows() if row.actionable])
+
+    def _apply_all(self) -> None:
+        self._apply_rows([row for row in self.model._rows if row.actionable])
+
+    def _apply_rows(self, rows: list[scanner.PatchRow]) -> None:
         if not rows:
             return
         install = self._install()
@@ -755,7 +989,12 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def _revert(self) -> None:
-        rows = [row for row in self._checked_rows() if row.revertible]
+        self._revert_rows([row for row in self._checked_rows() if row.revertible])
+
+    def _revert_all(self) -> None:
+        self._revert_rows([row for row in self.model._rows if row.revertible])
+
+    def _revert_rows(self, rows: list[scanner.PatchRow]) -> None:
         if not rows:
             return
         install = self._install()

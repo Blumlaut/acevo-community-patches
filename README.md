@@ -28,8 +28,11 @@ if it isn't, the app will let you point at it once and remembers it.
 
 1. **Tick** the patches you want on the left.
 2. If the patch has options, adjust them on the right before applying.
-3. Press **Apply checked** and confirm.
-4. To undo, tick the patch again and press **Revert checked**.
+3. Press **Apply checked** and confirm — or use **Apply all** to apply every patch that is ready.
+4. To undo, tick the patch again and press **Revert checked**, or use **Revert all**.
+
+Use **Save preset…** to remember which patches are ticked and their options. Pick a saved
+preset and press **Load** to restore that setup without changing anything until you apply.
 
 Close the game before applying or reverting.
 
@@ -46,7 +49,7 @@ Close the game before applying or reverting.
 | --- | --- |
 | **Eifel free roam: no map border** | Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel, and the rule that sends you back is disabled. |
 | **Walk mode: lower mouse sensitivity** | While walking (F9), the mouse turns a quarter as fast as by default. |
-| **Walk mode: left-click zoom** | While walking (F9), hold the left mouse button to zoom in. Only works while the game window is active. |
+| **Walk mode: left-click zoom** | While walking (F9), hold the left mouse button to zoom in. Only works while the game window is active. Walking and zoomed field of view are adjustable. |
 | **Free roam map: driver numbers in the player list** | The Players tab of the free-roam map shows each driver's car number next to their name. |
 | **Mute force feedback in walk mode and free camera** | While walking (F9) or using the free camera, the steering wheel stops receiving force feedback. |
 
