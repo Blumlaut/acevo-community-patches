@@ -523,11 +523,15 @@ class RealExecutableTests(unittest.TestCase):
 
     def test_shipped_recipe_resolves(self):
         from acpatches import recipe as recipemod
+        from acpatches import store as storemod
 
         path = pathlib.Path(__file__).resolve().parents[1] / "patches"
         found = recipemod.discover(path)
+        state = storemod.Store(self.install.directory).load().get("patches", {})
         for recipe in found:
-            plan = engine.plan_recipe(recipe, self.install)
+            # A patch this tool already applied resolves through its recorded
+            # state; everything else must resolve against the bytes on disk.
+            plan = engine.plan_recipe(recipe, self.install, state.get(recipe.id))
             # clean (unpatched) or patched (already applied, by us or another
             # tool) are both acceptable; unresolved or ambiguous are not.
             self.assertTrue(plan.ok, f"{recipe.id}: {plan.errors}")
