@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "walk-left-click-zoom",
+  "name": "Walk mode: left-click zoom",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "While walking (F9), hold the left mouse button to zoom in. Release the button to return to the normal view. Does not affect driving or the free camera.",
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": []
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "89 47 60 8B 42 38 41 89 47 64 8B 42 3C 41 89 47 68 C5 FA 10 05 93 F6 95 04 C4 C1 7A 11 47 28 48 8B 8D F0 00 00 00 48 33 CC E8"
+      ],
+      "write_at": 17,
+      "expect": "C5 FA 10 05 93 F6 95 04 C4 C1 7A 11 47 28",
+      "patch": "E9 52 00 00 00 90 90 90 90 90 90 90 90 90",
+      "guards": [
+        "48 8B 8D F0 00 00 00 48 33 CC"
+      ],
+      "guard_window": 64
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "7B D0 C4 41 78 28 43 C0 C4 41 78 28 4B B0 C4 41 78 28 53 A0 C4 41 78 28 5B 90 C4 41 78 28 63 80 49 8B E3 41 5F 5F 5D C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+      ],
+      "write_at": 40,
+      "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+      "patch": "48 83 EC 20 B9 01 00 00 00 E8 A3 D3 32 01 48 83 C4 20 66 85 C0 B8 00 00 48 42 79 05 B8 00 00 F0 41 41 89 47 28 E9 8D FF FF FF",
+      "guards": [
+        "CC CC CC CC CC CC CC CC"
+      ],
+      "guard_window": 64
+    }
+  ]
+}
