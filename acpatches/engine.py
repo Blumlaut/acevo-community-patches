@@ -617,7 +617,38 @@ def apply_plans(
             if hit is None or hit.state != CLEAN:
                 continue
 
-            if change.container and change.kind in ("bytes", "payload"):
+            if change.container and change.kind == "payload":
+                payload, entry_path = _read_container(
+                    store.game_dir, change.container or "", change.file
+                )
+                replacement = (
+                    recipe.directory / (change.replace or "")
+                ).resolve().read_bytes()
+                patched = (
+                    kspkg.pad_protobuf(replacement, len(payload))
+                    if change.pad == "protobuf"
+                    else replacement
+                )
+                if len(patched) != len(payload):
+                    raise PatchError(
+                        f"{change.file}: replacement must be exactly "
+                        f"{len(payload)} bytes"
+                    )
+                backup = store.backup_file(recipe.id, change.file, payload)
+                entry_files.append(
+                    {
+                        "kind": "payload",
+                        "path": change.container,
+                        "entry": entry_path,
+                        "sha256_before": _sha(payload),
+                        "sha256_after": _sha(patched),
+                        "backup": backup,
+                    }
+                )
+                payloads[len(entry_files) - 1] = patched
+                continue
+
+            if change.container and change.kind == "bytes":
                 payload, entry_path = _read_container(
                     store.game_dir, change.container or "", change.file
                 )

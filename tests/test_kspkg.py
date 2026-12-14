@@ -255,6 +255,83 @@ class PackagePatchTests(unittest.TestCase):
             self.assertEqual(package.read_payload(package.require(r"a\b.dat")), b"HELLO_WORLD_5678")
 
 
+class PayloadPatchTests(unittest.TestCase):
+    """Replacing a whole entry, which is how the Eifel wall patch works."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self._tmp.name)
+        self.game = self.root / "game"
+        self.game.mkdir()
+        self.pkg = self.game / "content.kspkg"
+        self.original = b"ORIGINAL-GEOMETRY-DATA-" * 10
+        build_package(self.pkg, {r"content\wall.mesh": self.original})
+        self.lib = self.root / "lib"
+        (self.lib / "p" / "files").mkdir(parents=True)
+        (self.lib / "p" / "files" / "small.mesh").write_bytes(b"SMALL")
+        (self.lib / "p" / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "p",
+                    "name": "p",
+                    "version": "1.0.0",
+                    "changes": [
+                        {
+                            "kind": "payload",
+                            "container": "content.kspkg",
+                            "file": r"content\wall.mesh",
+                            "replace": "files/small.mesh",
+                            "pad": "protobuf",
+                            "sha256_before": hashlib.sha256(self.original).hexdigest(),
+                        }
+                    ],
+                }
+            )
+        )
+        self.recipe = recipemod.load_recipe(self.lib / "p" / "recipe.json")
+        self.install = FakeInstall(self.game)
+        self.store = __import__("acpatches.store", fromlist=["Store"]).Store(
+            self.game, root=self.root / "state"
+        )
+        self._guard = engine._require_mutation_allowed
+        engine._require_mutation_allowed = lambda: None
+
+    def tearDown(self):
+        engine._require_mutation_allowed = self._guard
+        self._tmp.cleanup()
+
+    def payload(self) -> bytes:
+        with kspkg.KsPkg(self.pkg) as package:
+            return package.read_payload(package.require(r"content\wall.mesh"))
+
+    def test_replace_then_revert_is_exact(self):
+        digest = hashlib.sha256(self.pkg.read_bytes()).hexdigest()
+        results = engine.apply_plans(
+            engine.plan_set([self.recipe], self.install, self.store.load()), self.store
+        )
+        self.assertEqual(results[0]["status"], "applied")
+
+        replaced = self.payload()
+        self.assertEqual(len(replaced), len(self.original))
+        self.assertTrue(replaced.startswith(b"SMALL"))
+        self.assertEqual(engine.status(self.store)[0]["status"], "applied")
+
+        self.assertEqual(engine.revert_patch(self.store, "p")["status"], "reverted")
+        self.assertEqual(self.payload(), self.original)
+        self.assertEqual(hashlib.sha256(self.pkg.read_bytes()).hexdigest(), digest)
+
+    def test_foreign_content_is_refused_by_sha(self):
+        # same length, different content: what a game update would look like
+        scrambled = bytes(byte ^ 0xFF for byte in self.original)
+        with kspkg.KsPkg(self.pkg) as package:
+            entry = package.require(r"content\wall.mesh")
+            package.write_payload(entry, scrambled)
+        plan = engine.plan_recipe(self.recipe, self.install)
+        self.assertFalse(plan.ok)
+        self.assertIn("not the original", " ".join(plan.errors))
+
+
 class RealPackageTests(unittest.TestCase):
     """Read-only checks against the shipped package."""
 

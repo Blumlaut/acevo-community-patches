@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import pathlib
+import traceback
 
 from PySide6.QtCore import QObject, QRunnable, QSettings, QThreadPool, Qt, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
@@ -74,6 +75,31 @@ class TaskSignals(QObject):
     failed = Signal(str)
 
 
+def log_path() -> pathlib.Path:
+    from ..store import data_root
+
+    return data_root() / "gui.log"
+
+
+def log_exception(detail: str, trace: str) -> None:
+    """Keep the full trace, not just the message the dialog shows."""
+    try:
+        path = log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("\n--- " + _now() + " ---\n")
+            handle.write(detail + "\n")
+            handle.write(trace + "\n")
+    except OSError:
+        pass
+
+
+def _now() -> str:
+    import datetime
+
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 class Task(QRunnable):
     """Run a slow engine call off the UI thread."""
 
@@ -86,7 +112,8 @@ class Task(QRunnable):
         try:
             self.signals.finished.emit(self.function())
         except Exception as exc:
-            self.signals.failed.emit(str(exc))
+            log_exception(repr(exc), traceback.format_exc())
+            self.signals.failed.emit(str(exc) or exc.__class__.__name__)
 
 
 class MainWindow(QMainWindow):
@@ -332,7 +359,12 @@ class MainWindow(QMainWindow):
 
     def _on_task_failed(self, message: str) -> None:
         self._set_busy(False)
-        QMessageBox.warning(self, "Something went wrong", message)
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Something went wrong")
+        box.setText(message)
+        box.setInformativeText(f"Details were written to:\n{log_path()}")
+        box.exec()
         self._update_summary()
 
     def _update_summary(self) -> None:
