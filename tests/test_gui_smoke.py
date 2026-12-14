@@ -71,7 +71,23 @@ class WindowTests(Base):
 
         self.window.model.set_checked({result.rows[0].id})
         self.assertEqual(len(self.window._checked_rows()), 1)
-        self.assertIn("administrator", self.window.action_apply.toolTip())
+
+        # elevation gating, independent of whether the test host is elevated
+        import acpatches.gui.window as window_module
+
+        original = window_module.is_elevated
+        try:
+            window_module.is_elevated = lambda: False
+            self.window._update_actions()
+            self.assertFalse(self.window.action_apply.isEnabled())
+            self.assertIn("administrator", self.window.action_apply.toolTip())
+
+            window_module.is_elevated = lambda: True
+            self.window._update_actions()
+            self.assertTrue(self.window.action_apply.isEnabled())
+        finally:
+            window_module.is_elevated = original
+            self.window._update_actions()
 
     def test_checkbox_toggle_via_model(self):
         result = scanner.scan(self.lib, self.window._install(), None)
