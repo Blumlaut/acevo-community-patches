@@ -33,15 +33,33 @@ Nothing in a recipe is executed. The engine only reads it.
 ### `game`
 
 ```json
-"game": { "exe": "AssettoCorsaEVO.exe", "builds": ["sha256:856af8…"] }
+"game": {
+  "exe": "AssettoCorsaEVO.exe",
+  "compatibility": ["version:0.10.1+release.112", "steam:27315482"],
+  "tested_with": ["version:0.10.1+release.112"]
+}
 ```
 
-`builds` is optional. When present and the installed executable is not listed, the patch
-still plans, but with a warning — builds change for reasons unrelated to the code you
-patch. Leave it out for pattern-anchored patches that should survive updates.
+`compatibility` is either the string `"generic"` (the patch is not tied to a game
+version) or a list of identifiers. The patch applies only when **one** of them matches
+the detected install; otherwise it is refused and shown as *Different game version*.
 
-Get a build key with `acpatches list --json` or `python -c "from acpatches.target import
-Install; print(Install(r'<game dir>').build_key())"`.
+Accepted identifiers:
+
+| identifier | matches | notes |
+| --- | --- | --- |
+| `version:0.10.1+release.112` | the game's own version string | read from the executable; `0.10.1` also matches the base number |
+| `steam:27315482` | Steam's build number for the install | changes when any depot updates, content included |
+| `sha256:<64 hex>` | the exact executable | strictest; also changes with re-downloads |
+| `build:<8 hex>:<size>` | the executable's build stamp and size | survives a re-download of the same build |
+
+Find the current values with `acpatches game`. `tested_with` is informational: it records
+what a patch was verified against without restricting it.
+
+Prefer `version:` or `steam:` when a patch depends on specific game code or content, and
+`"generic"` when it only depends on something stable you have anchored properly. The
+Eifel patch uses both a version and a Steam build so a re-released build of the same
+version still works.
 
 ## `changes[]`
 
@@ -123,6 +141,27 @@ acpatches pkg extract "system\camerasettings.camerasettings" --out camerasetting
 The original is copied into the backup store before the replacement, so revert is a
 restore rather than a reconstruction. Use this for small files (settings, configs). Do
 not use it for `content.kspkg`.
+
+### `kind: "payload"`
+
+Replaces the entire content of a file inside a package, keeping its size.
+
+| field | required | meaning |
+| --- | --- | --- |
+| `container` | yes | the package holding the file |
+| `file` | yes | entry path inside the package |
+| `replace` | yes | file inside the recipe folder that becomes the new content |
+| `pad` | no | `"protobuf"` (default) or `"none"` |
+| `sha256_before` | no | refuse unless the current entry has this digest |
+
+Packages cannot grow or shift, so the replacement must be no larger than the original
+and is padded to the exact original size. With `"protobuf"`, the padding is an unknown
+field that every parser skips, which is how a tiny asset can stand in for a large one.
+The whole original entry is kept in the backup store, so revert restores it exactly.
+
+Use this when a change is too large or too structural for a byte edit — replacing a
+mesh, for example. Prefer `kind: "bytes"` when a small edit will do; it keeps the
+backup tiny.
 
 ## Passing `expect`/`patch` sizes
 

@@ -18,8 +18,12 @@ classifiers = [
     "Topic :: Games/Entertainment",
 ]
 
+[project.optional-dependencies]
+gui = ["PySide6-Essentials>=6.5"]
+
 [project.scripts]
 acpatches = "acpatches.cli:main"
+acpatches-gui = "acpatches.gui.app:main"
 
 [tool.setuptools]
 packages = ["acpatches"]

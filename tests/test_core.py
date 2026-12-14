@@ -40,6 +40,7 @@ def make_recipe(
     offset: int | None = None,
     requires: list[str] | None = None,
     builds: list[str] | None = None,
+    compatibility=None,
     target_file: str = "AssettoCorsaEVO.exe",
 ) -> pathlib.Path:
     change: dict = {
@@ -62,7 +63,7 @@ def make_recipe(
         "id": rid,
         "name": rid,
         "version": "1.0.0",
-        "game": {"exe": "AssettoCorsaEVO.exe", "builds": builds or []},
+        "game": _game_section(builds, compatibility),
         "changes": [change],
     }
     if requires:
@@ -72,6 +73,15 @@ def make_recipe(
     recipe_path = folder / "recipe.json"
     recipe_path.write_text(json.dumps(raw), encoding="utf-8")
     return recipe_path
+
+
+def _game_section(builds, compatibility):
+    game = {"exe": "AssettoCorsaEVO.exe"}
+    if compatibility is not None:
+        game["compatibility"] = compatibility
+    elif builds:
+        game["builds"] = builds
+    return game
 
 
 class FakeInstall:
@@ -91,6 +101,19 @@ class FakeInstall:
     def build_key(self) -> str:
         digest = hashlib.sha256(self.path_of(self.exe_name).read_bytes()).hexdigest()
         return f"sha256:{digest}"
+
+    def identifiers(self) -> set:
+        digest = hashlib.sha256(self.path_of(self.exe_name).read_bytes()).hexdigest()
+        return {
+            f"sha256:{digest}",
+            "build:1234abcd:%d" % self.path_of(self.exe_name).stat().st_size,
+            "version:9.9.9+release.1",
+            "version:9.9.9",
+            "steam:999",
+        }
+
+    def label(self) -> str:
+        return "9.9.9+release.1"
 
 
 class Base(unittest.TestCase):
@@ -197,12 +220,42 @@ class PlanTests(Base):
         plan = self.plan(self.recipe(anchors=[ANCHOR], guards=["DE AD BE EF"]))
         self.assertEqual(plan.hits[0].state, engine.NOT_FOUND)
 
-    def test_build_mismatch_only_warns(self):
+    def test_version_mismatch_is_refused(self):
         plan = self.plan(
-            self.recipe(anchors=[ANCHOR], guards=GUARDS, builds=["sha256:" + "0" * 64])
+            self.recipe(
+                anchors=[ANCHOR], guards=GUARDS, compatibility=["version:0.0.0"]
+            )
         )
-        self.assertTrue(plan.ok)
-        self.assertTrue(plan.warnings)
+        self.assertFalse(plan.ok)
+        self.assertTrue(any("made for game version" in e for e in plan.errors))
+
+    def test_version_match_is_accepted(self):
+        plan = self.plan(
+            self.recipe(
+                anchors=[ANCHOR], guards=GUARDS, compatibility=["version:9.9.9"]
+            )
+        )
+        self.assertTrue(plan.ok, plan.errors)
+
+    def test_exact_hash_match_is_accepted(self):
+        digest = hashlib.sha256(self.exe.read_bytes()).hexdigest()
+        plan = self.plan(
+            self.recipe(
+                anchors=[ANCHOR], guards=GUARDS, compatibility=[f"sha256:{digest}"]
+            )
+        )
+        self.assertTrue(plan.ok, plan.errors)
+
+    def test_generic_applies_anywhere(self):
+        plan = self.plan(
+            self.recipe(anchors=[ANCHOR], guards=GUARDS, compatibility="generic")
+        )
+        self.assertTrue(plan.ok, plan.errors)
+
+    def test_invalid_compatibility_rejected(self):
+        path = make_recipe(self.lib, "x", compatibility=["0.10.1"])
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.load_recipe(path)
 
     def test_foreign_patch_is_detected(self):
         data = bytearray(self.exe.read_bytes())

@@ -1,0 +1,247 @@
+"""Scanning: recipes on disk + install state + resolution, in one pass.
+
+Deliberately free of Qt so it can be tested and reused (a future CLI summary, a
+TUI, CI) without a display or a Qt dependency.
+"""
+
+from __future__ import annotations
+
+import datetime
+import pathlib
+from dataclasses import dataclass, field
+
+from .. import engine
+from .. import recipe as recipes_mod
+from ..recipe import Recipe, RecipeError
+from ..store import Store
+from ..target import Install, TargetError, is_admin, is_running
+
+# status kinds, strongest first
+KIND_APPLIED = "applied"
+KIND_APPLICABLE = "applicable"
+KIND_EXTERNAL = "external"
+KIND_PARTIAL = "partial"
+KIND_DRIFTED = "drifted"
+KIND_BLOCKED = "blocked"
+KIND_INCOMPATIBLE = "incompatible"
+KIND_UNRESOLVED = "unresolved"
+KIND_UNAVAILABLE = "unavailable"
+KIND_INVALID = "invalid"
+
+LABELS = {
+    KIND_APPLIED: "Applied",
+    KIND_APPLICABLE: "Ready to apply",
+    KIND_EXTERNAL: "Patched outside this tool",
+    KIND_PARTIAL: "Partly patched outside this tool",
+    KIND_DRIFTED: "Changed since applied",
+    KIND_BLOCKED: "Needs another patch",
+    KIND_INCOMPATIBLE: "Different game version",
+    KIND_UNRESOLVED: "Does not match this build",
+    KIND_UNAVAILABLE: "No game folder",
+    KIND_INVALID: "Invalid recipe",
+}
+
+
+@dataclass
+class PatchRow:
+    recipe: Recipe | None
+    kind: str
+    detail: str = ""
+    plan: object | None = None
+    changes: list[dict] = field(default_factory=list)
+
+    @property
+    def id(self) -> str:
+        return self.recipe.id if self.recipe else "?"
+
+    @property
+    def name(self) -> str:
+        return self.recipe.name if self.recipe else "?"
+
+    @property
+    def version(self) -> str:
+        return self.recipe.version if self.recipe else "-"
+
+    @property
+    def authors(self) -> str:
+        if not self.recipe or not self.recipe.authors:
+            return "-"
+        return ", ".join(self.recipe.authors)
+
+    @property
+    def targets(self) -> str:
+        if not self.recipe:
+            return "-"
+        seen: list[str] = []
+        for change in self.recipe.changes:
+            target = change.container or change.target or change.file
+            target = target.replace("\\", "/")
+            if target not in seen:
+                seen.append(target)
+        return ", ".join(seen)
+
+    @property
+    def label(self) -> str:
+        return LABELS.get(self.kind, self.kind)
+
+    @property
+    def actionable(self) -> bool:
+        return self.kind == KIND_APPLICABLE
+
+    @property
+    def revertible(self) -> bool:
+        return self.kind == KIND_APPLIED
+
+
+@dataclass
+class ScanResult:
+    patch_dir: pathlib.Path
+    rows: list[PatchRow] = field(default_factory=list)
+    game_dir: str | None = None
+    build: str = ""
+    elevated: bool = False
+    game_running: bool = False
+    errors: list[str] = field(default_factory=list)
+    scanned_at: str = ""
+
+    def counts(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for row in self.rows:
+            out[row.kind] = out.get(row.kind, 0) + 1
+        return out
+
+
+def _change_summary(change) -> str:
+    """One plain sentence per change, for the details panel."""
+    if change.kind == "bytes":
+        if change.container:
+            return "edited inside this file"
+        if (change.file or "").lower().endswith(".exe"):
+            return "small change to the game code"
+        return "small change to this file"
+    if change.kind == "payload":
+        return "replaced with a smaller stand-in"
+    return "replaced"
+
+
+def describe_plan(plan, recipe: Recipe) -> list[dict]:
+    """What a patch would do, in the order the recipe declares it."""
+    rows: list[dict] = []
+    hits = {hit.index: hit for hit in getattr(plan, "hits", [])}
+    for index, change in enumerate(recipe.changes):
+        hit = hits.get(index)
+        entry: dict = {
+            "index": index,
+            "kind": change.kind,
+            "summary": _change_summary(change),
+            "target": change.container or change.target or change.file,
+            "file": change.file if change.container else None,
+            "expect": change.expect.hex(" "),
+            "patch": change.patch.hex(" "),
+            "anchors": list(change.anchors),
+            "offset": getattr(hit, "offset", None),
+            "state": getattr(hit, "state", "unknown"),
+            "detail": getattr(hit, "detail", ""),
+        }
+        if change.kind == "file":
+            entry["replace"] = change.replace
+        rows.append(entry)
+    return rows
+
+
+def scan(
+    patch_dir: str | pathlib.Path,
+    install: Install | None = None,
+    store: Store | None = None,
+) -> ScanResult:
+    patch_dir = pathlib.Path(patch_dir)
+    result = ScanResult(
+        patch_dir=patch_dir,
+        elevated=is_admin(),
+        game_running=is_running(),
+        scanned_at=datetime.datetime.now().strftime("%H:%M:%S"),
+    )
+
+    try:
+        recipes = recipes_mod.discover(patch_dir)
+    except RecipeError as exc:
+        result.errors.append(str(exc))
+        return result
+
+    if install is None:
+        for recipe in recipes:
+            result.rows.append(
+                PatchRow(recipe, KIND_UNAVAILABLE, "select or install the game")
+            )
+        return result
+
+    result.game_dir = str(install.directory)
+    result.build = install.label()
+    if store is None:
+        store = Store(install.directory)
+    try:
+        state = store.load()
+    except RuntimeError as exc:
+        result.errors.append(str(exc))
+        state = {"patches": {}}
+
+    cache: dict = {}
+    for recipe in recipes:
+        entry = state.get("patches", {}).get(recipe.id)
+        if entry:
+            status = engine._status_from_entry(store, recipe.id, entry)
+            kind = {
+                "applied": KIND_APPLIED,
+                "drifted": KIND_DRIFTED,
+                "files missing": KIND_UNRESOLVED,
+            }.get(status["status"], KIND_UNRESOLVED)
+            plan = engine.plan_recipe(recipe, install, entry, cache)
+            result.rows.append(
+                PatchRow(
+                    recipe,
+                    kind,
+                    status.get("detail", ""),
+                    plan,
+                    describe_plan(plan, recipe),
+                )
+            )
+            continue
+
+        try:
+            plan = engine.plan_recipe(recipe, install, None, cache)
+        except Exception as exc:  # a bad recipe must not take the list down
+            result.rows.append(PatchRow(recipe, KIND_INVALID, str(exc)))
+            continue
+
+        if plan.errors:
+            requires = [e for e in plan.errors if e.startswith("requires patch")]
+            wrong_version = [e for e in plan.errors if e.startswith("made for game version")]
+            if wrong_version:
+                kind, detail = KIND_INCOMPATIBLE, wrong_version[0]
+            elif requires:
+                kind, detail = KIND_BLOCKED, "; ".join(requires)
+            else:
+                kind, detail = KIND_UNRESOLVED, "; ".join(plan.errors)
+        else:
+            states = {hit.state for hit in plan.hits}
+            if states == {engine.PATCHED}:
+                kind, detail = KIND_EXTERNAL, "already patched by another tool"
+            elif engine.PATCHED in states:
+                kind, detail = KIND_PARTIAL, "some sites are already patched"
+            else:
+                kind, detail = KIND_APPLICABLE, "; ".join(plan.warnings)
+        result.rows.append(PatchRow(recipe, kind, detail, plan, describe_plan(plan, recipe)))
+
+    result.rows.sort(key=lambda row: (row.kind != KIND_APPLICABLE, row.name.casefold()))
+    return result
+
+
+def resolve_install(game_dir: str | None) -> Install | None:
+    from ..pe import PEError
+
+    try:
+        if game_dir:
+            return Install(game_dir)
+        return Install.__new__(Install).resolve(None)
+    except (TargetError, PEError):
+        return None

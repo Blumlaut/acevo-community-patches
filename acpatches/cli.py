@@ -286,6 +286,40 @@ def cmd_pkg(args, install: Install | None) -> int:
     return 0
 
 
+def pretty_identifier(name: str) -> str:
+    if name.startswith("version:"):
+        return name[len("version:"):]
+    if name.startswith("steam:"):
+        return f"Steam build {name[len('steam:'):]}"
+    if name.startswith("sha256:"):
+        return f"exact executable {name[7:15]}…"
+    if name.startswith("build:"):
+        return f"build {name[6:14]}"
+    return name
+
+
+def cmd_game(args, install: Install | None) -> int:
+    if install is None:
+        raise TargetError("no game folder found; pass --game-dir")
+    info = install.describe()
+    if args.json:
+        print(json.dumps(info, indent=2))
+        return 0
+    rows = [
+        ["folder", info["directory"]],
+        ["version", install.version() or "(not found)"],
+        ["steam build", install.steam_buildid() or "(no manifest)"],
+        ["size", f"{info['size']:,} bytes"],
+        ["sha256", info["sha256"]],
+    ]
+    print(_table(rows, ["", ""]))
+    print()
+    print("identifiers a recipe may use:")
+    for name in sorted(info["identifiers"]):
+        print(f"  {pretty_identifier(name):32} {name}")
+    return 0
+
+
 def cmd_info(args, install: Install | None) -> int:
     recipe = load_selection([args.targets[0]], args.patch_dir)[0]
     if args.json:
@@ -318,6 +352,13 @@ def cmd_info(args, install: Install | None) -> int:
     print(f"{recipe.name}  [{recipe.id} v{recipe.version}]")
     if recipe.authors:
         print(f"by {', '.join(recipe.authors)}")
+    if recipe.game.is_generic:
+        print("game version: any")
+    else:
+        print(
+            "game version: "
+            + ", ".join(pretty_identifier(item) for item in recipe.game.compatibility)
+        )
     if recipe.description:
         print()
         print(recipe.description)
@@ -396,6 +437,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("entry", nargs="?", help="entry path, for extract")
     p.add_argument("--out", help="write the extracted payload here")
 
+    sub.add_parser("game", help="show the detected game version and build")
+
     p = sub.add_parser("info", help="show what a patch changes")
     p.add_argument("targets", nargs="+")
 
@@ -409,6 +452,7 @@ COMMANDS = {
     "apply": cmd_apply,
     "revert": cmd_revert,
     "pkg": cmd_pkg,
+    "game": cmd_game,
     "status": cmd_status,
     "info": cmd_info,
 }

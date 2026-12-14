@@ -1,0 +1,546 @@
+"""The window.
+
+A thin shell over the engine: it scans, shows what each patch would do, and
+applies or reverts only what is selected. Every decision that matters lives in
+`acpatches.engine`; nothing here second-guesses it.
+"""
+
+from __future__ import annotations
+
+import html
+import pathlib
+
+from PySide6.QtCore import QObject, QRunnable, QSettings, QThreadPool, Qt, Signal
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSplitter,
+    QTableView,
+    QTextBrowser,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import engine
+from ..store import Store
+from . import scanner
+from .elevate import is_elevated, relaunch_elevated
+from .model import FilterProxy, PatchTableModel
+
+FILTERS = [
+    ("All patches", None),
+    ("Ready to apply", {scanner.KIND_APPLICABLE}),
+    ("Applied", {scanner.KIND_APPLIED, scanner.KIND_DRIFTED}),
+    (
+        "Needs attention",
+        {
+            scanner.KIND_BLOCKED,
+            scanner.KIND_UNRESOLVED,
+            scanner.KIND_PARTIAL,
+            scanner.KIND_INVALID,
+            scanner.KIND_DRIFTED,
+        },
+    ),
+]
+
+
+class TaskSignals(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+
+class Task(QRunnable):
+    """Run a slow engine call off the UI thread."""
+
+    def __init__(self, function):
+        super().__init__()
+        self.function = function
+        self.signals = TaskSignals()
+
+    def run(self) -> None:  # pragma: no cover - exercised through the UI
+        try:
+            self.signals.finished.emit(self.function())
+        except Exception as exc:
+            self.signals.failed.emit(str(exc))
+
+
+class MainWindow(QMainWindow):
+    def __init__(
+        self,
+        patch_dir: pathlib.Path,
+        game_dir: str | None = None,
+        theme: dict | None = None,
+        install=None,
+        autoscan: bool = True,
+    ):
+        super().__init__()
+        self.setWindowTitle("AC Evo Community Patches")
+        self.resize(1080, 660)
+
+        self.settings = QSettings("Blumlaut", "ACEVO-Community-Patches")
+        self.patch_dir = pathlib.Path(patch_dir)
+        self.game_dir = game_dir or self.settings.value("game_dir", "", type=str) or None
+        self.theme_colors = theme or {}
+        self.result = scanner.ScanResult(patch_dir=self.patch_dir)
+        self._injected_install = install
+        self.pool = QThreadPool.globalInstance()
+        self._busy = False
+
+        self.model = PatchTableModel(self.theme_colors.get("status", {}))
+        self.proxy = FilterProxy()
+        self.proxy.setSourceModel(self.model)
+
+        self._build_ui()
+        self._build_actions()
+        if autoscan:
+            self.refresh()
+
+    # -- construction ----------------------------------------------------
+    def _build_ui(self) -> None:
+        self.banner = QLabel()
+        self.banner.setObjectName("banner")
+        self.banner.setWordWrap(True)
+        self.banner.setVisible(False)
+        self.banner_action = QPushButton("Run as administrator")
+        self.banner_action.clicked.connect(self._elevate)
+        banner_row = QHBoxLayout()
+        banner_row.addWidget(self.banner, 1)
+        banner_row.addWidget(self.banner_action)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search patches…")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.proxy.set_text)
+
+        self.filter_box = QComboBox()
+        for label, _ in FILTERS:
+            self.filter_box.addItem(label)
+        self.filter_box.currentIndexChanged.connect(self._apply_filter)
+
+        self.table = QTableView()
+        self.table.setModel(self.proxy)
+        self.table.setSortingEnabled(True)
+        self.table.sortByColumn(0, Qt.AscendingOrder)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(30)
+        header = self.table.horizontalHeader()
+        header.setMinimumSectionSize(120)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.Interactive)
+        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.table.setColumnWidth(3, 150)
+        self.table.selectionModel().selectionChanged.connect(self._on_selection)
+
+        self.details = QTextBrowser()
+        self.details.setOpenExternalLinks(False)
+        self.details.setMinimumWidth(300)
+
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.addWidget(self.table)
+        splitter.addWidget(self.details)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
+        splitter.setSizes([790, 320])
+
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(12, 12, 12, 8)
+        layout.setSpacing(8)
+        layout.addLayout(banner_row)
+        filter_row = QHBoxLayout()
+        filter_row.addWidget(self.search, 2)
+        filter_row.addWidget(self.filter_box, 0)
+        layout.addLayout(filter_row)
+        layout.addWidget(splitter, 1)
+        self.setCentralWidget(central)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setMaximumWidth(160)
+        self.progress.setVisible(False)
+        self.summary = QLabel()
+        self.summary.setObjectName("muted")
+        self.elevation = QLabel()
+        self.elevation.setObjectName("muted")
+        self.statusBar().addWidget(self.summary, 1)
+        self.statusBar().addPermanentWidget(self.progress)
+        self.statusBar().addPermanentWidget(self.elevation)
+
+    def _build_actions(self) -> None:
+        toolbar = QToolBar("Main")
+        toolbar.setMovable(False)
+        self.addToolBar(toolbar)
+
+        self.action_scan = QAction("Rescan", self)
+        self.action_scan.setShortcut(QKeySequence.Refresh)
+        self.action_scan.triggered.connect(self.refresh)
+        toolbar.addAction(self.action_scan)
+        toolbar.addSeparator()
+
+        self.action_apply = QAction("Apply selected", self)
+        self.action_apply.triggered.connect(self._apply)
+        toolbar.addAction(self.action_apply)
+
+        self.action_revert = QAction("Revert selected", self)
+        self.action_revert.triggered.connect(self._revert)
+        toolbar.addAction(self.action_revert)
+        toolbar.addSeparator()
+
+        self.action_folder = QAction("Open patch folder", self)
+        self.action_folder.triggered.connect(self._open_folder)
+        toolbar.addAction(self.action_folder)
+
+        menu = self.menuBar().addMenu("&File")
+        choose = QAction("Choose game folder…", self)
+        choose.triggered.connect(self._choose_game_dir)
+        menu.addAction(choose)
+        menu.addAction(self.action_folder)
+        menu.addSeparator()
+        quit_action = QAction("Exit", self)
+        quit_action.setShortcut(QKeySequence.Quit)
+        quit_action.triggered.connect(self.close)
+        menu.addAction(quit_action)
+
+        help_menu = self.menuBar().addMenu("&Help")
+        about = QAction("About", self)
+        about.triggered.connect(self._about)
+        help_menu.addAction(about)
+
+    # -- state -----------------------------------------------------------
+    def _set_busy(self, busy: bool, message: str = "") -> None:
+        self._busy = busy
+        self.progress.setVisible(busy)
+        for action in (self.action_scan, self.action_apply, self.action_revert):
+            action.setEnabled(not busy and action is not self.action_apply)
+        if busy:
+            self.statusBar().showMessage(message, 0)
+        else:
+            self.statusBar().clearMessage()
+
+    def _install(self):
+        if self._injected_install is not None:
+            return self._injected_install
+        return scanner.resolve_install(self.game_dir)
+
+    def _store(self, install) -> Store:
+        return Store(install.directory)
+
+    def refresh(self) -> None:
+        if self._busy:
+            return
+        self._set_busy(True, "Scanning patches…")
+        install = self._install()
+        patch_dir = self.patch_dir
+
+        def work():
+            return scanner.scan(patch_dir, install, self._store(install) if install else None)
+
+        task = Task(work)
+        task.signals.finished.connect(self._on_scan)
+        task.signals.failed.connect(self._on_task_failed)
+        self.pool.start(task)
+
+    def _on_scan(self, result: scanner.ScanResult) -> None:
+        self._set_busy(False)
+        self.result = result
+        self.model.set_rows(result.rows)
+        self._apply_filter()
+        self._update_summary()
+        self._update_banner()
+        self._on_selection()
+        if result.errors:
+            self.statusBar().showMessage("; ".join(result.errors), 12000)
+
+    def _on_task_failed(self, message: str) -> None:
+        self._set_busy(False)
+        QMessageBox.warning(self, "Something went wrong", message)
+        self._update_summary()
+
+    def _update_summary(self) -> None:
+        counts = self.result.counts()
+        parts = []
+        for kind, label in (
+            (scanner.KIND_APPLICABLE, "ready"),
+            (scanner.KIND_APPLIED, "applied"),
+            (scanner.KIND_EXTERNAL, "patched outside this tool"),
+            (scanner.KIND_DRIFTED, "changed since applied"),
+            (scanner.KIND_UNRESOLVED, "not for this build"),
+            (scanner.KIND_INCOMPATIBLE, "for another game version"),
+            (scanner.KIND_BLOCKED, "need another patch"),
+            (scanner.KIND_INVALID, "invalid recipe"),
+        ):
+            if counts.get(kind):
+                parts.append(f"{counts[kind]} {label}")
+        total = len(self.result.rows)
+        text = f"{total} patch{'es' if total != 1 else ''}"
+        if parts:
+            text += " — " + ", ".join(parts)
+        if self.result.build:
+            text += f"  ·  game {self.result.build}"
+        self.summary.setText(text)
+        self.elevation.setText(
+            "administrator" if self.result.elevated else "standard user"
+        )
+
+    def _update_banner(self) -> None:
+        if self.result.game_running:
+            self.banner.setText(
+                "Assetto Corsa EVO is running. Close the game before applying or reverting."
+            )
+            self.banner.setVisible(True)
+            self.banner_action.setVisible(False)
+            return
+        if not self.result.game_dir and self.game_dir is None:
+            self.banner.setText("No game folder found. Use File → Choose game folder…")
+            self.banner.setVisible(True)
+            self.banner_action.setVisible(False)
+            return
+        if not is_elevated():
+            self.banner.setText("Applying patches needs administrator rights.")
+            self.banner.setVisible(True)
+            self.banner_action.setVisible(True)
+            self.banner_action.setText("Run as administrator")
+            return
+        self.banner.setVisible(False)
+
+    # -- selection -------------------------------------------------------
+    def _apply_filter(self) -> None:
+        index = self.filter_box.currentIndex()
+        kinds = FILTERS[index][1] if 0 <= index < len(FILTERS) else None
+        self.proxy.set_kinds(kinds)
+
+    def _selected_rows(self) -> list[scanner.PatchRow]:
+        rows: list[scanner.PatchRow] = []
+        seen = set()
+        for index in self.table.selectionModel().selectedRows():
+            row = self.model.row_at(index)
+            if row is not None and row.id not in seen:
+                seen.add(row.id)
+                rows.append(row)
+        return rows
+
+    def _on_selection(self, *_) -> None:
+        rows = self._selected_rows()
+        can_write = is_elevated() and not self.result.game_running
+        self.action_apply.setEnabled(
+            not self._busy and can_write and any(row.actionable for row in rows)
+        )
+        self.action_revert.setEnabled(
+            not self._busy and can_write and any(row.revertible for row in rows)
+        )
+        for action, rows_of_interest, verb in (
+            (self.action_apply, [r for r in rows if r.actionable], "apply"),
+            (self.action_revert, [r for r in rows if r.revertible], "revert"),
+        ):
+            if action.isEnabled():
+                action.setToolTip("")
+            elif rows and rows_of_interest:
+                action.setToolTip(
+                    "Close the game and run as administrator" if not can_write else ""
+                )
+            else:
+                action.setToolTip(f"Select a patch that can be {verb}ed")
+        self._render_details(rows)
+
+    def _render_details(self, rows: list[scanner.PatchRow]) -> None:
+        if not rows:
+            self.details.setHtml(
+                "<p style='color:#8a8f98'>Select a patch to see what it changes.</p>"
+            )
+            return
+        if len(rows) > 1:
+            items = "".join(
+                f"<li><b>{html.escape(row.name)}</b> — {html.escape(row.label)}</li>"
+                for row in rows
+            )
+            self.details.setHtml(f"<p>{len(rows)} patches selected</p><ul>{items}</ul>")
+            return
+
+        row = rows[0]
+        recipe = row.recipe
+        if recipe is None:
+            self.details.setHtml(f"<p>{html.escape(row.detail)}</p>")
+            return
+
+        parts = [
+            f"<h2 style='margin:0 0 4px 0'>{html.escape(recipe.name)}</h2>",
+            f"<p style='margin:0 0 10px 0;color:#8a8f98'>"
+            f"{html.escape(recipe.id)} · v{html.escape(recipe.version)}"
+            f"{(' · ' + html.escape(', '.join(recipe.authors))) if recipe.authors else ''}</p>",
+            f"<p style='margin:0 0 10px 0'><b>{html.escape(row.label)}</b>"
+            f"{(' — ' + html.escape(row.detail)) if row.detail else ''}</p>",
+        ]
+        if recipe.description:
+            parts.append(
+                f"<p style='margin:0 0 12px 0'>{html.escape(recipe.description)}</p>"
+            )
+
+        if recipe.game.is_generic:
+            parts.append(
+                "<p style='margin:0 0 6px 0'>Works with any game version.</p>"
+            )
+        else:
+            from ..cli import pretty_identifier
+
+            names = ", ".join(
+                pretty_identifier(item) for item in recipe.game.compatibility
+            )
+            parts.append(f"<p style='margin:0 0 6px 0'>Made for {html.escape(names)}.</p>")
+
+        if recipe.requires:
+            parts.append(
+                f"<p>Requires: {html.escape(', '.join(recipe.requires))}</p>"
+            )
+        if recipe.conflicts:
+            parts.append(
+                f"<p>Conflicts with: {html.escape(', '.join(recipe.conflicts))}</p>"
+            )
+
+        parts.append("<h3 style='margin:12px 0 4px 0'>What it changes</h3><ul>")
+        for change in row.changes:
+            location = change["target"]
+            if change.get("file"):
+                location += "  →  " + change["file"]
+            parts.append(
+                f"<li>{html.escape(location)} — {html.escape(change.get('summary', ''))}</li>"
+            )
+        parts.append("</ul>")
+        self.details.setHtml("".join(parts))
+
+    # -- operations ------------------------------------------------------
+    def _confirm(self, rows: list[scanner.PatchRow], verb: str, notes: list[str]) -> bool:
+        names = "".join(f"<li>{html.escape(row.name)}</li>" for row in rows)
+        message = QMessageBox(self)
+        message.setWindowTitle(f"{verb.capitalize()} {len(rows)} patch(es)")
+        message.setIcon(QMessageBox.Question)
+        message.setText(f"{verb.capitalize()} these patches?")
+        message.setInformativeText(
+            "<ul>" + names + "</ul>"
+            + ("<p>" + "<br>".join(html.escape(note) for note in notes) + "</p>" if notes else "")
+        )
+        confirm = message.addButton(verb.capitalize(), QMessageBox.AcceptRole)
+        message.addButton("Cancel", QMessageBox.RejectRole)
+        message.exec()
+        return message.clickedButton() is confirm
+
+    def _apply(self) -> None:
+        rows = [row for row in self._selected_rows() if row.actionable]
+        if not rows:
+            return
+        install = self._install()
+        if install is None:
+            QMessageBox.warning(self, "No game folder", "Choose the game folder first.")
+            return
+        notes = [
+            f"Game folder: {install.directory}",
+            "Your game files are backed up automatically, so this can be undone.",
+            "Close Assetto Corsa EVO before continuing.",
+        ]
+        if not self._confirm(rows, "Apply", notes):
+            return
+
+        store = self._store(install)
+        recipes = [row.recipe for row in rows]
+
+        self._set_busy(True, "Applying…")
+
+        def work():
+            plans = engine.plan_set(recipes, install, store.load())
+            return engine.apply_plans(plans, store)
+
+        task = Task(work)
+        task.signals.finished.connect(self._on_applied)
+        task.signals.failed.connect(self._on_task_failed)
+        self.pool.start(task)
+
+    def _on_applied(self, results: list[dict]) -> None:
+        self._set_busy(False)
+        lines = [f"{r['id']}: {r['status']} {r['detail']}".strip() for r in results]
+        failed = [r for r in results if r["status"] in ("failed", "refused")]
+        (QMessageBox.warning if failed else QMessageBox.information)(
+            self,
+            "Apply",
+            "\n".join(lines) or "nothing to do",
+        )
+        self.refresh()
+
+    def _revert(self) -> None:
+        rows = [row for row in self._selected_rows() if row.revertible]
+        if not rows:
+            return
+        install = self._install()
+        if install is None:
+            return
+        notes = [f"Game folder: {install.directory}", "Close Assetto Corsa EVO first."]
+        if not self._confirm(rows, "Revert", notes):
+            return
+
+        store = self._store(install)
+        ids = [row.id for row in rows]
+        self._set_busy(True, "Reverting…")
+
+        def work():
+            return [engine.revert_patch(store, patch_id) for patch_id in ids]
+
+        task = Task(work)
+        task.signals.finished.connect(self._on_reverted)
+        task.signals.failed.connect(self._on_task_failed)
+        self.pool.start(task)
+
+    def _on_reverted(self, results: list[dict]) -> None:
+        self._set_busy(False)
+        lines = [f"{r['id']}: {r['status']} {r['detail']}".strip() for r in results]
+        failed = [r for r in results if r["status"] in ("failed", "refused")]
+        (QMessageBox.warning if failed else QMessageBox.information)(
+            self, "Revert", "\n".join(lines)
+        )
+        self.refresh()
+
+    # -- misc ------------------------------------------------------------
+    def _open_folder(self) -> None:
+        QDesktopServices.openUrl(f"file:///{self.patch_dir.resolve().as_posix()}")
+
+    def _choose_game_dir(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Select the Assetto Corsa EVO folder")
+        if not chosen:
+            return
+        self.game_dir = chosen
+        self.settings.setValue("game_dir", chosen)
+        self.refresh()
+
+    def _elevate(self) -> None:
+        args = ["--patch-dir", str(self.patch_dir)]
+        if self.game_dir:
+            args += ["--game-dir", self.game_dir]
+        if relaunch_elevated(args):
+            self.close()
+        else:
+            QMessageBox.warning(
+                self, "Not elevated", "The administrator prompt was declined."
+            )
+
+    def _about(self) -> None:
+        QMessageBox.about(
+            self,
+            "About",
+            "<b>AC Evo Community Patches</b><br><br>"
+            "Patches for Assetto Corsa EVO.<br>"
+            "Apply what you choose, and undo it whenever you like.<br>"
+            "Steam can also restore the original files at any time.",
+        )

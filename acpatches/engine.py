@@ -87,11 +87,19 @@ def _package_path(game_dir, container: str) -> pathlib.Path:
     return pathlib.Path(game_dir) / container
 
 
-def _read_container(game_dir, container: str, entry_path: str) -> tuple[bytes, str]:
+def _read_container(
+    game_dir, container: str, entry_path: str, cache: dict | None = None
+) -> tuple[bytes, str]:
     """Read a payload out of a package; returns (plaintext, resolved entry path)."""
+    key = ("pkg", str(container).lower(), entry_path.replace("/", "\\").casefold())
+    if cache is not None and key in cache:
+        return cache[key]
     with kspkg.KsPkg(str(_package_path(game_dir, container))) as package:
         entry = package.require(entry_path)
-        return package.read_payload(entry), entry.path
+        value = (package.read_payload(entry), entry.path)
+    if cache is not None:
+        cache[key] = value
+    return value
 
 
 def _write_container(game_dir, container: str, entry_path: str, payload: bytes) -> None:
@@ -231,7 +239,29 @@ def _locate_bytes(
     return None, AMBIGUOUS, f"ambiguous: {len(clean)} clean / {len(patched)} patched matches"
 
 
-def plan_recipe(recipe: Recipe, install: Install, state_entry: dict | None = None) -> Plan:
+def _load_target(path: pathlib.Path, cache: dict | None):
+    """Read a target file once per scan, with its PE image if it is one."""
+    if cache is not None and path in cache:
+        return cache[path]
+    data = _read(path)
+    image = None
+    if path.suffix.lower() == ".exe":
+        try:
+            image = pemod.PE64(str(path), data)
+        except pemod.PEError:
+            image = None
+    value = (data, image)
+    if cache is not None:
+        cache[path] = value
+    return value
+
+
+def plan_recipe(
+    recipe: Recipe,
+    install: Install,
+    state_entry: dict | None = None,
+    cache: dict | None = None,
+) -> Plan:
     plan = Plan(recipe, install)
 
     if recipe.game.exe and recipe.game.exe != install.exe_name:
@@ -239,23 +269,21 @@ def plan_recipe(recipe: Recipe, install: Install, state_entry: dict | None = Non
             f"recipe targets {recipe.game.exe!r}, this install has {install.exe_name!r}"
         )
 
-    if recipe.game.builds:
-        current = install.build_key()
-        if current not in recipe.game.builds:
-            plan.warnings.append(
-                f"not listed for this build ({current}); it declares "
-                f"{', '.join(recipe.game.builds)}"
+    compatibility = recipe.game.compatibility
+    if compatibility != "generic":
+        available = install.identifiers()
+        if not set(compatibility) & available:
+            plan.errors.append(
+                "made for game version "
+                f"{', '.join(compatibility)}; this is {install.label()}"
             )
 
     if state_entry:
         _hits_from_state(plan, state_entry)
         return plan
 
-    cache: dict[pathlib.Path, bytes] = {}
-    images: dict[pathlib.Path, pemod.PE64 | None] = {}
-
     for index, change in enumerate(recipe.changes):
-        if change.kind == "bytes" and change.container:
+        if change.container and change.kind in ("bytes", "payload"):
             try:
                 package = install.path_of(change.container)
             except Exception as exc:
@@ -266,12 +294,46 @@ def plan_recipe(recipe: Recipe, install: Install, state_entry: dict | None = Non
                 continue
             try:
                 payload, entry_path = _read_container(
-                    install.directory, change.container, change.file
+                    install.directory, change.container, change.file, cache
                 )
             except kspkg.KsPkgError as exc:
                 plan.errors.append(f"{change.container}: {exc}")
                 continue
-            offset, state, detail = _locate_bytes(change, payload, None)
+            offset = None
+            if change.kind == "bytes":
+                offset, state, detail = _locate_bytes(change, payload, None)
+            else:
+                try:
+                    replacement = (
+                        recipe.directory / (change.replace or "")
+                    ).resolve().read_bytes()
+                except OSError as exc:
+                    plan.errors.append(f"{change.file}: cannot read replacement ({exc})")
+                    continue
+                try:
+                    wanted = (
+                        kspkg.pad_protobuf(replacement, len(payload))
+                        if change.pad == "protobuf"
+                        else replacement
+                    )
+                except kspkg.KsPkgError as exc:
+                    plan.errors.append(f"{change.file}: {exc}")
+                    continue
+                if len(wanted) != len(payload):
+                    plan.errors.append(
+                        f"{change.file}: replacement must be exactly "
+                        f"{len(payload)} bytes"
+                    )
+                    continue
+                if payload == wanted:
+                    state, detail = PATCHED, ""
+                elif change.sha256_before and _sha(payload) != change.sha256_before:
+                    state, detail = (
+                        NOT_FOUND,
+                        "entry content is not the original this patch expects",
+                    )
+                else:
+                    state, detail = CLEAN, ""
             plan.hits.append(
                 Hit(
                     index,
@@ -299,17 +361,8 @@ def plan_recipe(recipe: Recipe, install: Install, state_entry: dict | None = Non
             continue
 
         if change.kind == "bytes":
-            if path not in cache:
-                cache[path] = _read(path)
-                if path.suffix.lower() == ".exe":
-                    try:
-                        images[path] = pemod.PE64(str(path), cache[path])
-                    except pemod.PEError:
-                        images[path] = None
-                else:
-                    images[path] = None
-            data = cache[path]
-            offset, state, detail = _locate_bytes(change, data, images.get(path))
+            data, image = _load_target(path, cache)
+            offset, state, detail = _locate_bytes(change, data, image)
             plan.hits.append(Hit(index, change, path, offset, state, detail))
             if state in (NOT_FOUND, AMBIGUOUS):
                 plan.errors.append(f"{relative}: {detail}")
@@ -444,10 +497,17 @@ def _hits_from_state(plan: Plan, entry: dict) -> None:
         plan.errors.append(f"cannot read patched files: {exc}")
 
 
-def plan_set(recipes: list[Recipe], install: Install, state: dict | None = None) -> list[Plan]:
+def plan_set(
+    recipes: list[Recipe],
+    install: Install,
+    state: dict | None = None,
+    cache: dict | None = None,
+) -> list[Plan]:
     """Plan a selection and reject selections that cannot coexist."""
     known = (state or {}).get("patches", {})
-    plans = [plan_recipe(r, install, known.get(r.id)) for r in recipes]
+    plans = [
+        plan_recipe(r, install, known.get(r.id), cache) for r in recipes
+    ]
     ids = [p.recipe.id for p in plans]
     by_id = {p.recipe.id: p for p in plans}
 
@@ -557,7 +617,7 @@ def apply_plans(
             if hit is None or hit.state != CLEAN:
                 continue
 
-            if change.kind == "bytes" and change.container:
+            if change.container and change.kind in ("bytes", "payload"):
                 payload, entry_path = _read_container(
                     store.game_dir, change.container or "", change.file
                 )
@@ -643,7 +703,7 @@ def apply_plans(
                             handle.write(bytes.fromhex(change["patch"]))
                         handle.flush()
                         os_fsync(handle)
-                elif entry["kind"] == "kspkg":
+                elif entry["kind"] in ("kspkg", "payload"):
                     _write_container(
                         store.game_dir, entry["path"], entry["entry"], payloads[position]
                     )
@@ -698,6 +758,14 @@ def install_build(store: Store) -> dict:
 
 def _verify_entry_files(store: Store, entry_files: list[dict]) -> str:
     for entry in entry_files:
+        if entry["kind"] == "payload":
+            try:
+                payload, _ = _read_container(store.game_dir, entry["path"], entry["entry"])
+            except (OSError, kspkg.KsPkgError) as exc:
+                return f"cannot re-read {entry['entry']} ({exc})"
+            if _sha(payload) != entry["sha256_after"]:
+                return f"{entry['entry']}: replacement did not stick"
+            continue
         if entry["kind"] == "kspkg":
             try:
                 payload, _ = _read_container(store.game_dir, entry["path"], entry["entry"])
@@ -743,6 +811,11 @@ def _rollback(store: Store, state: dict, patch_id: str) -> None:
                         f.write(bytes.fromhex(change["orig"]))
                     f.flush()
                     os_fsync(f)
+            elif file_entry["kind"] == "payload":
+                payload = store.read_backup(file_entry["backup"])
+                _write_container(
+                    store.game_dir, file_entry["path"], file_entry["entry"], payload
+                )
             elif file_entry["kind"] == "kspkg":
                 payload, _ = _read_container(
                     store.game_dir, file_entry["path"], file_entry["entry"]
@@ -784,6 +857,29 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
 
     for file_entry in entry.get("files", []):
         path = pathlib.Path(store.game_dir) / file_entry["path"]
+        if file_entry["kind"] == "payload":
+            try:
+                payload, _ = _read_container(
+                    store.game_dir, file_entry["path"], file_entry["entry"]
+                )
+            except (OSError, kspkg.KsPkgError) as exc:
+                drift.append(f"{file_entry['entry']}: cannot read ({exc})")
+                continue
+            if _sha(payload) != file_entry.get("sha256_after") and not force:
+                drift.append(f"{file_entry['entry']} was changed by something else")
+                continue
+            try:
+                container_writes.append(
+                    (
+                        file_entry["path"],
+                        file_entry["entry"],
+                        store.read_backup(file_entry["backup"]),
+                    )
+                )
+            except OSError as exc:
+                drift.append(f"backup for {file_entry['entry']} is missing ({exc})")
+            continue
+
         if file_entry["kind"] == "kspkg":
             try:
                 payload, _ = _read_container(
@@ -882,6 +978,17 @@ def _status_from_entry(store: Store, patch_id: str, entry: dict) -> dict:
     intact = True
     missing = []
     for file_entry in entry.get("files", []):
+        if file_entry["kind"] == "payload":
+            try:
+                payload, _ = _read_container(
+                    store.game_dir, file_entry["path"], file_entry["entry"]
+                )
+            except (OSError, kspkg.KsPkgError):
+                missing.append(f"{file_entry['entry']} (unreadable)")
+                continue
+            if _sha(payload) != file_entry.get("sha256_after"):
+                intact = False
+            continue
         if file_entry["kind"] == "kspkg":
             try:
                 payload, _ = _read_container(

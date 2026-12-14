@@ -1,125 +1,71 @@
 # AC Evo Community Patches
 
-Declarative, reversible patches for **Assetto Corsa EVO**. A patch is described in
-JSON: which bytes change, how to find them, and what must be there first. Nothing is
-executed from a recipe, every write is backed by the original bytes recorded before it
-happened, and a revert refuses to run over bytes it did not write.
+Small, reversible patches for **Assetto Corsa EVO**. Browse a list, pick what you want,
+apply it, and undo it whenever you like.
 
-> **Status: v0.2.0.** The engine and CLI are complete and tested (40 tests, including
-> read-only checks against a real installation and a real 105 GB content package). A
-> patch can edit any file in the game folder, or **a specific file inside
-> `content.kspkg`**. The patch library holds one recipe, ported from
-> [acevo-eifel-boundarybreak](https://github.com/Blumlaut/acevo-eifel-boundarybreak).
-> A GUI and a distributed recipe index are the next steps.
+> **Status: v0.3.0.** Desktop app and command line both work. One patch is available so
+> far: [no map border in Eifel free roam](#patches).
 
-## Why a patcher instead of a script loader
+## Running it
 
-Assetto Corsa EVO ships no script API: no Lua/Python/Squirrel VM, no native table, no
-reflection surface. A runtime scripting platform therefore costs one reverse-engineering
-effort *per capability*, forever, and that cost lands on the person maintaining the
-platform.
-
-A patcher inverts that. The unit of work is a patch, which one contributor can write in
-an evening, and which the platform then distributes, versions, verifies, applies and
-reverts for everyone else. The platform never needs to understand the game; it needs to
-know how to apply and undo a described change safely.
-
-## Using it
+Desktop app:
 
 ```bash
-python -m acpatches.cli list --check      # what is available, and what is applied
-python -m acpatches.cli info  eifel-free-roam-no-respawn
-python -m acpatches.cli plan  eifel-free-roam-no-respawn      # resolve, write nothing
-python -m acpatches.cli apply eifel-free-roam-no-respawn --dry-run
-python -m acpatches.cli apply eifel-free-roam-no-respawn      # elevated, game closed
-python -m acpatches.cli status
-python -m acpatches.cli revert --all
-
-# inspecting a package while writing a patch
-python -m acpatches.cli pkg list --filter eifel
-python -m acpatches.cli pkg extract "system\\camerasettings.camerasettings" --out out.bin
+python -m acpatches.gui
 ```
 
-`pip install -e .` gives you an `acpatches` command instead.
+Command line:
 
-Exit codes: `0` success, `1` refused or failed, `2` usage error. Every command takes
-`--json` for scripted use, `--game-dir` to point at a non-Steam install, and
-`--patch-dir` to choose a recipe library.
+```bash
+acpatches list --check      # what is available, and what is already applied
+acpatches apply eifel-free-roam-boundary
+acpatches revert --all
+acpatches game              # which game version was found
+```
 
-## Safety model
+`pip install -e ".[gui]"` installs the app and an `acpatches` command.
 
-| rule | why |
+Applying patches writes into the game folder, so Windows asks for administrator rights.
+Close the game first.
+
+## Patches
+
+| Patch | What it changes |
 | --- | --- |
-| Resolve before writing: every change must match exactly one site with the expected original bytes | a patcher that guesses is a crash |
-| Record the original bytes in the state file *before* the write | a crash mid-write is always recoverable |
-| Re-read and verify after every write, roll back automatically on mismatch | a partial patch never survives |
-| Refuse to revert bytes that no longer match what we wrote | Steam updates and other tools move on; restoring blind would corrupt |
-| Detect a patch applied by another tool, and refuse to double-apply | your exe may already be patched — that is normal, not an error |
-| Refuse overlapping patches in one selection | two patches on one byte is a support nightmare |
-| Inside a package, edit the payload in place and never rewrite the file table | offsets and ciphered payloads stay valid, so a revert is exact |
-| Refuse to run while the game is running, and refuse to write to Program Files unelevated | Windows keeps the image locked; the folder is protected |
-| Recipes are data; nothing in them is executed | a patch library is a reviewable artefact, not a plugin ecosystem |
+| **Eifel free roam: no map border** | Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel and the out-of-bounds rule no longer sends you back. |
 
-A recipe can be pinned to exact game builds (`sha256:` list) or written to survive
-updates by anchoring on code patterns. `validate` warns about pinned offsets for that
-reason.
+Every patch lists the game version it was made for. If the game has moved on, the patch
+is shown as **Different game version** and cannot be applied by accident.
 
-## Writing a patch
+## Undo
 
-A minimal recipe that turns a function's first instruction into `xor al, al; ret`:
+Use **Revert**. Your original files are kept automatically, and the app verifies each
+restore.
 
-```json
-{
-  "schema": 1,
-  "id": "eifel-free-roam-no-respawn",
-  "name": "Eifel free roam: no out-of-bounds respawn",
-  "version": "1.0.0",
-  "authors": ["Blumlaut"],
-  "game": { "exe": "AssettoCorsaEVO.exe" },
-  "changes": [
-    {
-      "kind": "bytes",
-      "file": "AssettoCorsaEVO.exe",
-      "region": ".text",
-      "anchors": ["48 83 EC 28 48 83 79 ?? ?? 74 ?? 80 B9 ?? ?? ?? ?? ?? 74 ?? C5 FA 10 02"],
-      "write_at": 0,
-      "expect": "48 83 EC",
-      "patch": "32 C0 C3",
-      "guards": ["34 01", "83 C4 28 C3"],
-      "guard_window": 128
-    }
-  ]
-}
-```
+If a patch was applied by another tool, this app cannot undo it — it will tell you
+instead of guessing. Steam can always restore the game:
+**Properties → Installed Files → Verify integrity of game files**.
 
-Full field reference: [docs/RECIPES.md](docs/RECIPES.md).
+## Adding a patch
 
-Before sending a recipe: `acpatches validate <recipe>` then `acpatches plan <recipe>`
-against an unpatched install, and check that it resolves to exactly one site.
-
-## Limits, stated plainly
-
-- Two change kinds: `bytes` (byte edits, in a plain file or in a package entry) and
-  `file` (whole-file replacement for small files). Entries cannot be added or removed,
-  and edits must preserve the payload length — payloads are not compressed, so this is
-  almost never a restriction.
-- `content.kspkg` is 105 GB: writes are verified by re-reading the entry and comparing
-  the payload digest, not by hashing the whole package.
-- A patch that stores no backup cannot be undone by this tool — it detects that state
-  and says so instead of pretending.
-- No signing or trust chain yet. Recipes are plain JSON reviewed in pull requests; the
-  tool executes nothing from them, but you should still read what you apply.
-- Windows only, single executable target per patch.
-
-## Development
+A patch is a small folder describing what to change, e.g.
+`patches/my-patch/recipe.json`. Nothing in it is code; it says which file to look in,
+what to find, and what to write instead.
 
 ```bash
-python -m unittest discover -s tests       # 40 tests; game-specific ones skip if absent
+acpatches pkg list --filter eifel                      # look inside the content package
+acpatches pkg extract "some\\file.mesh" --out file.bin  # look at one file
+acpatches validate patches/my-patch                    # check the recipe
+acpatches plan my-patch                                # does it match this game version?
 ```
 
-Layout: `acpatches/pe.py` (PE32+ mapping), `patterns.py` (hex/`??` scanning),
-`kspkg.py` (package reader/writer), `recipe.py` (schema and validation),
-`engine.py` (resolve/apply/revert/status), `store.py` (state and backups), `cli.py`,
-`target.py` (Steam detection, build identity).
+Field reference: [docs/RECIPES.md](docs/RECIPES.md).
+
+## Notes
+
+- Windows only, because the game is.
+- Patches can stop matching after a game update. The app says so rather than applying
+  something it does not recognise.
+- Everything is open and reviewable: a patch is a text file you can read before applying.
 
 MIT licensed.

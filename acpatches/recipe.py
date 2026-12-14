@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 from dataclasses import dataclass, field
 
 SCHEMA = 1
-KINDS = ("bytes", "file")
+KINDS = ("bytes", "file", "payload")
 
 
 class RecipeError(Exception):
@@ -33,10 +34,11 @@ class Change:
     patch: bytes = b""
     guards: list[bytes] = field(default_factory=list)
     guard_window: int = 128
-    # kind == "file"
+    # kind == "file" / "payload"
     target: str | None = None
     replace: str | None = None
     sha256_before: str | None = None
+    pad: str = "protobuf"
 
     @property
     def length(self) -> int:
@@ -46,7 +48,17 @@ class Change:
 @dataclass
 class Game:
     exe: str = "AssettoCorsaEVO.exe"
-    builds: list[str] = field(default_factory=list)  # "sha256:<hex>"
+    # "generic", or a list of build identifiers this patch is made for:
+    #   sha256:<64 hex>            the exact executable
+    #   build:<8 hex>:<size>       the same build stamp and size
+    #   version:<text>             a version string, when the game exposes one
+    compatibility: str | list[str] = "generic"
+    tested_with: list[str] = field(default_factory=list)  # informational
+    builds: list[str] = field(default_factory=list)  # legacy alias
+
+    @property
+    def is_generic(self) -> bool:
+        return self.compatibility == "generic"
 
 
 @dataclass
@@ -92,6 +104,32 @@ def _str_list(value, where: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise RecipeError(f"{where}: expected a list of strings")
     return list(value)
+
+
+_IDENTIFIER = re.compile(
+    r"^(sha256:[0-9a-fA-F]{64}|build:[0-9a-fA-F]{8}:\d+|version:[^\s]+|steam:\d+)$"
+)
+
+
+def _identifier(value: str, where: str) -> str:
+    if not isinstance(value, str) or not _IDENTIFIER.match(value):
+        raise RecipeError(
+            f"{where}: expected 'version:<x.y.z>', 'steam:<buildid>', "
+            "'sha256:<64 hex>' or 'build:<8 hex>:<size>'"
+        )
+    return value
+
+
+def _compatibility(value, where: str) -> str | list[str]:
+    if isinstance(value, str):
+        if value.strip().lower() != "generic":
+            raise RecipeError(f"{where}: use 'generic' or a list of builds")
+        return "generic"
+    if isinstance(value, list):
+        if not value:
+            raise RecipeError(f"{where}: a list of builds cannot be empty; use 'generic'")
+        return [_identifier(item, f"{where}[{index}]") for index, item in enumerate(value)]
+    raise RecipeError(f"{where}: use 'generic' or a list of builds")
 
 
 def _change(raw: dict, index: int, directory: pathlib.Path) -> Change:
@@ -158,6 +196,34 @@ def _change(raw: dict, index: int, directory: pathlib.Path) -> Change:
             )
         return change
 
+    if kind == "payload":
+        container = raw.get("container")
+        if not isinstance(container, str) or not container:
+            raise RecipeError(f"{where}.container: required for a payload change")
+        file = raw.get("file")
+        if not isinstance(file, str) or not file:
+            raise RecipeError(f"{where}.file: expected the path inside the package")
+        replace = raw.get("replace")
+        if not isinstance(replace, str) or not replace:
+            raise RecipeError(f"{where}.replace: expected a path inside the recipe")
+        source = (directory / replace).resolve()
+        if not source.is_file():
+            raise RecipeError(f"{where}.replace: {replace!r} does not exist in the recipe")
+        pad = raw.get("pad") or "protobuf"
+        if pad not in ("protobuf", "none"):
+            raise RecipeError(f"{where}.pad: expected 'protobuf' or 'none'")
+        sha = raw.get("sha256_before")
+        if sha is not None and not isinstance(sha, str):
+            raise RecipeError(f"{where}.sha256_before: expected a hex digest")
+        return Change(
+            kind="payload",
+            file=file,
+            container=container,
+            replace=replace,
+            pad=pad,
+            sha256_before=sha.lower() if sha else None,
+        )
+
     # kind == "file"
     target = raw.get("target")
     replace = raw.get("replace")
@@ -223,17 +289,22 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
     game_raw = raw.get("game") or {}
     if not isinstance(game_raw, dict):
         raise RecipeError(f"{path}.game: expected an object")
-    game = Game(
-        exe=game_raw.get("exe") or "AssettoCorsaEVO.exe",
-        builds=_str_list(game_raw.get("builds"), f"{path}.game.builds"),
-    )
+    game = Game(exe=game_raw.get("exe") or "AssettoCorsaEVO.exe")
     if not isinstance(game.exe, str):
         raise RecipeError(f"{path}.game.exe: expected a string")
-    for b in game.builds:
-        if not b.startswith("sha256:") or len(b) != 7 + 64:
-            raise RecipeError(
-                f"{path}.game.builds: entries must look like 'sha256:<64 hex>'"
-            )
+
+    compatibility = game_raw.get("compatibility")
+    legacy = game_raw.get("builds")
+    if compatibility is None:
+        compatibility = _str_list(legacy, f"{path}.game.builds") or "generic"
+    game.compatibility = _compatibility(compatibility, f"{path}.game.compatibility")
+    game.builds = game.compatibility if isinstance(game.compatibility, list) else []
+    game.tested_with = [
+        _identifier(value, f"{path}.game.tested_with[{index}]")
+        for index, value in enumerate(
+            _str_list(game_raw.get("tested_with"), f"{path}.game.tested_with")
+        )
+    ]
 
     changes_raw = raw.get("changes")
     if not isinstance(changes_raw, list) or not changes_raw:

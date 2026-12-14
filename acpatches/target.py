@@ -126,11 +126,76 @@ class Install:
         return self.exe.stat().st_size
 
     def sha256(self) -> str:
-        return exe_sha256(self.exe)
+        cached = getattr(self, "_sha256", None)
+        if cached is None:
+            cached = exe_sha256(self.exe)
+            self._sha256 = cached
+        return cached
 
     def build_key(self) -> str:
-        """Stable, cheap identity for this build; used to detect Steam updates."""
+        """Stable identity for this build; used to detect Steam updates."""
         return f"sha256:{self.sha256()}"
+
+    # -- version ---------------------------------------------------------
+    def version(self) -> str | None:
+        """The game's own version string, read from the executable.
+
+        The game carries no Windows version resource; it has one plain string of
+        the form `0.10.1+release.112` in `.rdata` (used for log and dump names).
+        It occurs exactly once, so reading it is unambiguous.
+        """
+        cached = getattr(self, "_version", False)
+        if cached is not False:
+            return cached
+        found = None
+        pattern = re.compile(rb"\d{1,3}\.\d{1,3}\.\d{1,3}\+release\.\d{1,4}")
+        matches = pattern.findall(self._pe.data)
+        if len(matches) == 1:
+            found = matches[0].decode("ascii")
+        self._version = found
+        return found
+
+    def steam_buildid(self) -> str | None:
+        """Steam's build number for this install, when the manifest is present."""
+        cached = getattr(self, "_steam", False)
+        if cached is not False:
+            return cached
+        found = None
+        try:
+            steamapps = self.directory.parents[1]
+            manifest = steamapps / f"appmanifest_{APPID}.acf"
+            if manifest.is_file():
+                text = manifest.read_text(encoding="utf-8", errors="replace")
+                match = re.search(r'"buildid"\s+"(\d+)"', text)
+                if match:
+                    found = match.group(1)
+        except (OSError, IndexError):
+            found = None
+        self._steam = found
+        return found
+
+    def identifiers(self) -> set[str]:
+        """Every way a recipe may name this exact build."""
+        names = {
+            f"sha256:{self.sha256()}",
+            f"build:{self.timestamp:08x}:{self.size}",
+        }
+        version = self.version()
+        if version:
+            names.add(f"version:{version}")
+            names.add(f"version:{version.split('+', 1)[0]}")
+        buildid = self.steam_buildid()
+        if buildid:
+            names.add(f"steam:{buildid}")
+        return names
+
+    def label(self) -> str:
+        """Short, human readable identity for the UI."""
+        version = self.version() or f"build {self.timestamp:08x}"
+        buildid = self.steam_buildid()
+        if buildid:
+            return f"{version} · steam {buildid}"
+        return version
 
     def describe(self) -> dict:
         return {
@@ -138,6 +203,8 @@ class Install:
             "exe": self.exe_name,
             "size": self.size,
             "timestamp": self.timestamp,
+            "label": self.label(),
+            "identifiers": sorted(self.identifiers()),
             "sha256": self.sha256(),
         }
 

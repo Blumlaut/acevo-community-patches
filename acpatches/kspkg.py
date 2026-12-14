@@ -64,6 +64,44 @@ def fnv1a64(text: str) -> int:
     return value
 
 
+PAD_FIELD = 4095
+
+
+def pad_protobuf(data: bytes, size: int) -> bytes:
+    """Grow `data` to exactly `size` bytes by appending one unknown proto field.
+
+    Unknown fields are skipped by every protobuf parser, so a small replacement
+    asset can stand in for a larger one while the entry keeps its length and its
+    place in the package.
+    """
+    if len(data) > size:
+        raise KsPkgError(
+            f"replacement is {len(data)} bytes, larger than the {size} it must fill"
+        )
+    if len(data) == size:
+        return data
+    need = size - len(data)
+
+    def varint(value: int) -> bytes:
+        out = bytearray()
+        while True:
+            byte = value & 0x7F
+            value >>= 7
+            out.append(byte | (0x80 if value else 0))
+            if not value:
+                return bytes(out)
+
+    key = varint((PAD_FIELD << 3) | 2)
+    for extra in range(len(key) + 1, len(key) + 6):
+        payload = need - extra
+        if payload <= 0:
+            continue
+        length_prefix = varint(payload)
+        if len(key) + len(length_prefix) + payload == need:
+            return data + key + length_prefix + b"\x00" * payload
+    raise KsPkgError(f"cannot pad {len(data)} bytes to exactly {size}")
+
+
 class Entry:
     __slots__ = (
         "index",

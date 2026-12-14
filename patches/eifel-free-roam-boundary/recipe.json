@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "id": "eifel-free-roam-boundary",
+  "name": "Eifel free roam: no map border",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel and the out-of-bounds rule no longer sends you back.",
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "48 83 EC 28 48 83 79 ?? ?? 74 ?? 80 B9 ?? ?? ?? ?? ?? 74 ?? C5 FA 10 02",
+        "48 83 EC 28 48 83 79 ?? ?? 74 ?? 80 B9 ?? ?? ?? ?? ?? 74 ?? F3 0F 10 02"
+      ],
+      "write_at": 0,
+      "expect": "48 83 EC",
+      "patch": "32 C0 C3",
+      "guards": [
+        "34 01",
+        "83 C4 28 C3"
+      ],
+      "guard_window": 128
+    },
+    {
+      "kind": "payload",
+      "container": "content.kspkg",
+      "file": "content\\tracks\\eifel\\objects\\invisible_walls\\perimeter_wall.mesh",
+      "replace": "files/wall_plane_2x2.mesh",
+      "pad": "protobuf",
+      "sha256_before": "013dcdd681f24965796c2bd7480b80c19bcd4138eef3909cb8b7c222a1a15fa5"
+    }
+  ]
+}

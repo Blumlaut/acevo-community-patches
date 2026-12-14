@@ -1,0 +1,166 @@
+"""Table model and filtering for the patch list."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
+from PySide6.QtGui import QColor
+
+from . import scanner
+
+COLUMNS = ["Patch", "Status", "Changes", "Target", "Version"]
+
+STATUS_COLUMN = 1
+SORT_ROLE = Qt.UserRole + 1
+ROW_ROLE = Qt.UserRole + 2
+
+
+class PatchTableModel(QAbstractTableModel):
+    def __init__(self, colors: dict[str, str] | None = None):
+        super().__init__()
+        self._rows: list[scanner.PatchRow] = []
+        self._colors = colors or {}
+
+    # -- population ------------------------------------------------------
+    def set_rows(self, rows: list[scanner.PatchRow]) -> None:
+        self.beginResetModel()
+        self._rows = list(rows)
+        self.endResetModel()
+
+    def set_colors(self, colors: dict[str, str]) -> None:
+        self._colors = colors
+        if self._rows:
+            top = self.index(0, STATUS_COLUMN)
+            bottom = self.index(len(self._rows) - 1, STATUS_COLUMN)
+            self.dataChanged.emit(top, bottom, [Qt.ForegroundRole])
+
+    def row_at(self, index: QModelIndex) -> scanner.PatchRow | None:
+        if not index.isValid():
+            return None
+        source = index
+        model = index.model()
+        if isinstance(model, QSortFilterProxyModel):
+            source = model.mapToSource(index)
+        if 0 <= source.row() < len(self._rows):
+            return self._rows[source.row()]
+        return None
+
+    # -- Qt interface ----------------------------------------------------
+    def rowCount(self, parent=QModelIndex()) -> int:  # noqa: B008 - Qt signature
+        return 0 if parent.isValid() else len(self._rows)
+
+    def columnCount(self, parent=QModelIndex()) -> int:  # noqa: B008
+        return 0 if parent.isValid() else len(COLUMNS)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role != Qt.DisplayRole or orientation != Qt.Horizontal:
+            return None
+        return COLUMNS[section]
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        row = self._rows[index.row()]
+        column = index.column()
+
+        if role == Qt.DisplayRole:
+            if column == 0:
+                return row.name
+            if column == STATUS_COLUMN:
+                return row.label
+            if column == 2:
+                return str(len(row.recipe.changes)) if row.recipe else "-"
+            if column == 3:
+                return row.targets
+            if column == 4:
+                return row.version
+            return None
+
+        if role == Qt.ForegroundRole and column == STATUS_COLUMN:
+            color = self._colors.get(row.kind)
+            return QColor(color) if color else None
+
+        if role == Qt.ToolTipRole:
+            if row.detail:
+                return f"{row.label}: {row.detail}"
+            return row.label
+
+        if role == SORT_ROLE:
+            if column == STATUS_COLUMN:
+                return row.label.casefold()
+            if column == 2:
+                return len(row.recipe.changes) if row.recipe else 0
+            return str(self.data(index, Qt.DisplayRole) or "").casefold()
+
+        if role == ROW_ROLE:
+            return row
+
+        if role == Qt.TextAlignmentRole and column in (2,):
+            return int(Qt.AlignCenter)
+
+        return None
+
+    def sort(self, column: int, order=Qt.AscendingOrder) -> None:
+        reverse = order == Qt.DescendingOrder
+        self.beginResetModel()
+        self._rows.sort(
+            key=lambda row: (
+                str(self._sort_key(row, column)),
+            ),
+            reverse=reverse,
+        )
+        self.endResetModel()
+
+    @staticmethod
+    def _sort_key(row: scanner.PatchRow, column: int):
+        if column == STATUS_COLUMN:
+            return row.label.casefold()
+        if column == 2:
+            return len(row.recipe.changes) if row.recipe else 0
+        if column == 0:
+            return row.name.casefold()
+        if column == 3:
+            return row.targets.casefold()
+        if column == 4:
+            return row.version.casefold()
+        return "" 
+
+
+class FilterProxy(QSortFilterProxyModel):
+    """Search text + a status filter, without hiding rows from the details pane."""
+
+    def __init__(self):
+        super().__init__()
+        self._text = ""
+        self._kinds: set[str] | None = None
+        self.setSortRole(SORT_ROLE)
+        self.setDynamicSortFilter(True)
+
+    def set_text(self, text: str) -> None:
+        self._text = text.strip().casefold()
+        self.invalidateFilter()
+
+    def set_kinds(self, kinds: set[str] | None) -> None:
+        self._kinds = kinds
+        self.invalidateFilter()
+
+    def filterAcceptsRow(self, row: int, parent) -> bool:
+        model = self.sourceModel()
+        if model is None:
+            return True
+        row_data = model._rows[row]
+        if self._kinds is not None and row_data.kind not in self._kinds:
+            return False
+        if not self._text:
+            return True
+        haystack = " ".join(
+            [
+                row_data.name,
+                row_data.id,
+                row_data.label,
+                row_data.targets,
+                row_data.authors,
+                row_data.detail,
+                row_data.recipe.description if row_data.recipe else "",
+            ]
+        ).casefold()
+        return self._text in haystack
