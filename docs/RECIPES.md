@@ -28,6 +28,7 @@ Nothing in a recipe is executed. The engine only reads it.
 | `requires` | no | patch ids that must also be applied (or already applied) |
 | `conflicts` | no | patch ids that cannot be applied together |
 | `game` | no | target executable and supported builds |
+| `parameters` | no | bounded numeric options the user can change before applying |
 | `changes` | yes | non-empty list of changes |
 
 ### `game`
@@ -60,6 +61,65 @@ Prefer `version:` or `steam:` when a patch depends on specific game code or cont
 `"generic"` when it only depends on something stable you have anchored properly. The
 Eifel patch uses both a version and a Steam build so a re-released build of the same
 version still works.
+
+## `parameters`
+
+A patch can expose one or more numeric options. The defaults are used unless the user
+changes them, so adding parameters does not change how an existing recipe behaves.
+
+```json
+"parameters": [
+  {
+    "id": "zoomed_fov",
+    "label": "Zoomed FOV",
+    "type": "float",
+    "default": 30,
+    "min": 10,
+    "max": 50,
+    "step": 1,
+    "unit": "°",
+    "help": "Field of view while holding the left mouse button while walking."
+  }
+]
+```
+
+| field | required | meaning |
+| --- | --- | --- |
+| `id` | yes | name used by `patch` segments and `--set`; letters, digits and underscores |
+| `label` | no | what the app shows; defaults to `id` |
+| `type` | no | `float` (default) or `integer` |
+| `default` | yes | value used when the user does not choose one |
+| `min` / `max` | yes | hard bounds; values outside them are rejected |
+| `step` | no | UI increment; defaults to `0.1` for floats and `1` for integers |
+| `unit` | no | suffix shown next to the value, such as `°` |
+| `help` | no | one sentence shown as the field tooltip |
+
+Values are embedded in a change's `patch` as fixed-width slots. A `patch` can therefore
+be either a hex string (the existing form) or a list of hex strings and parameter slots:
+
+```json
+"patch": [
+  "B8",
+  {"param": "zoomed_fov", "as": "float32le"},
+  "E9 05 00 00 00"
+]
+```
+
+Supported encodings are `float32le`, `int32le` and `uint32le`, all exactly four bytes.
+A float parameter must use `float32le`; an integer parameter must use `int32le` or
+`uint32le`. The resolved patch must be exactly as long as `expect`, so a parameter can
+never change the size of an edit or the file layout.
+
+Parameters are validated when the recipe loads: defaults and bounds must be finite,
+`min` must be below `max`, the default must be inside the range, and every referenced
+parameter must exist. Applied values are recorded in `state.json`; revert still restores
+the original bytes exactly.
+
+From the command line, override options with `--set` on `plan` or `apply`:
+
+```bash
+acpatches apply walk-left-click-zoom --set walk-left-click-zoom.zoomed_fov=25
+```
 
 ## `changes[]`
 

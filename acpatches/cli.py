@@ -60,6 +60,34 @@ def load_all(patch_dir: pathlib.Path) -> list[Recipe]:
     return recipes_mod.discover(patch_dir)
 
 
+def apply_overrides(selection: list[Recipe], specs: list[str]) -> list[Recipe]:
+    """Apply `patch.parameter=value` command-line overrides."""
+    if not specs:
+        return selection
+    by_id = {recipe.id: recipe for recipe in selection}
+    grouped: dict[str, dict[str, float]] = {}
+    for spec in specs:
+        if "=" not in spec:
+            raise RecipeError(f"--set {spec!r}: expected patch.parameter=value")
+        left, raw_value = spec.split("=", 1)
+        if "." not in left:
+            raise RecipeError(f"--set {spec!r}: expected patch.parameter=value")
+        patch_id, param_id = left.rsplit(".", 1)
+        if patch_id not in by_id:
+            raise RecipeError(f"--set {spec!r}: patch {patch_id!r} is not selected")
+        try:
+            value = float(raw_value)
+        except ValueError:
+            raise RecipeError(f"--set {spec!r}: value must be a number") from None
+        grouped.setdefault(patch_id, {})[param_id] = value
+    return [
+        by_id[recipe.id].with_values(grouped[recipe.id])
+        if recipe.id in grouped
+        else recipe
+        for recipe in selection
+    ]
+
+
 # ---------------------------------------------------------------------------
 # output
 # ---------------------------------------------------------------------------
@@ -157,6 +185,7 @@ def cmd_plan(args, install: Install | None) -> int:
     if install is None:
         raise TargetError("planning needs a game folder (pass --game-dir)")
     selection = load_selection(args.targets, args.patch_dir)
+    selection = apply_overrides(selection, args.set)
     store = Store(install.directory)
     plans = engine.plan_set(selection, install, store.load())
 
@@ -185,6 +214,7 @@ def cmd_apply(args, install: Install | None) -> int:
     if install is None:
         raise TargetError("applying needs a game folder (pass --game-dir)")
     selection = load_selection(args.targets, args.patch_dir)
+    selection = apply_overrides(selection, args.set)
     store = Store(install.directory)
     plans = engine.plan_set(selection, install, store.load())
     results = engine.apply_plans(plans, store, dry_run=args.dry_run)
@@ -334,6 +364,8 @@ def cmd_info(args, install: Install | None) -> int:
                     "requires": recipe.requires,
                     "conflicts": recipe.conflicts,
                     "builds": recipe.game.builds,
+                    "parameters": [p.to_dict() for p in recipe.parameters],
+                    "values": recipe.values,
                     "changes": [
                         {
                             "kind": c.kind,
@@ -362,6 +394,17 @@ def cmd_info(args, install: Install | None) -> int:
     if recipe.description:
         print()
         print(recipe.description)
+    if recipe.parameters:
+        print()
+        print("options:")
+        for parameter in recipe.parameters:
+            print(
+                f"  {parameter.id}: {parameter.label} (default "
+                f"{parameter.default:g}, {parameter.minimum:g}..{parameter.maximum:g}, "
+                f"step {parameter.step:g}{(' ' + parameter.unit) if parameter.unit else ''})"
+            )
+            if parameter.help:
+                print(f"      {parameter.help}")
     print()
     for index, change in enumerate(recipe.changes):
         target = change.file if change.kind == "bytes" else change.target
@@ -415,9 +458,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("plan", help="resolve a selection without writing anything")
     p.add_argument("targets", nargs="+")
+    p.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="PATCH.PARAM=VALUE",
+        help="override a patch option (repeatable)",
+    )
 
     p = sub.add_parser("apply", help="apply a selection")
     p.add_argument("targets", nargs="+")
+    p.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="PATCH.PARAM=VALUE",
+        help="override a patch option (repeatable)",
+    )
     p.add_argument("--dry-run", action="store_true")
 
     p = sub.add_parser("revert", help="restore the original files")

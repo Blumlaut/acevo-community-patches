@@ -11,12 +11,23 @@ import html
 import pathlib
 import traceback
 
-from PySide6.QtCore import QObject, QRunnable, QSettings, QThreadPool, Qt, Signal
+from PySide6.QtCore import (
+    QObject,
+    QRunnable,
+    QSettings,
+    QSignalBlocker,
+    QThreadPool,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QDoubleSpinBox,
     QFileDialog,
+    QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -25,6 +36,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QTableView,
     QTextBrowser,
@@ -194,9 +206,37 @@ class MainWindow(QMainWindow):
         self.details.setOpenExternalLinks(False)
         self.details.setMinimumWidth(300)
 
+        self.params_box = QGroupBox("Options")
+        self.params_box.setVisible(False)
+        self.params_layout = QVBoxLayout(self.params_box)
+        self.params_layout.setContentsMargins(10, 8, 10, 8)
+        self.params_host = QWidget()
+        self.params_form = QFormLayout(self.params_host)
+        self.params_form.setContentsMargins(0, 0, 0, 0)
+        self.params_form.setLabelAlignment(Qt.AlignLeft)
+        self.params_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.params_layout.addWidget(self.params_host)
+        self.params_notice = QLabel()
+        self.params_notice.setWordWrap(True)
+        self.params_notice.setObjectName("muted")
+        self.params_notice.setVisible(False)
+        self.params_layout.addWidget(self.params_notice)
+        self.params_reset = QPushButton("Reset to defaults")
+        self.params_reset.clicked.connect(self._reset_params)
+        self.params_layout.addWidget(self.params_reset)
+        self._param_row: scanner.PatchRow | None = None
+        self._param_values: dict[str, dict] = {}
+
+        right_panel = QWidget()
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(8)
+        right_layout.addWidget(self.details, 1)
+        right_layout.addWidget(self.params_box)
+
         splitter = QSplitter(Qt.Horizontal)
         splitter.addWidget(self.table)
-        splitter.addWidget(self.details)
+        splitter.addWidget(right_panel)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
         splitter.setSizes([790, 320])
@@ -349,6 +389,7 @@ class MainWindow(QMainWindow):
         self._set_busy(False)
         self.result = result
         self.model.set_rows(result.rows)
+        self._sync_param_values(result.rows)
         self._apply_filter()
         self._update_summary()
         self._update_banner()
@@ -435,6 +476,7 @@ class MainWindow(QMainWindow):
             if row is not None and row not in rows:
                 rows.append(row)
         self._render_details(rows)
+        self._render_parameters(rows)
 
     def _update_actions(self) -> None:
         rows = self._checked_rows()
@@ -532,6 +574,103 @@ class MainWindow(QMainWindow):
         parts.append("</ul>")
         self.details.setHtml("".join(parts))
 
+    # -- patch options ---------------------------------------------------
+    def _sync_param_values(self, rows: list[scanner.PatchRow]) -> None:
+        """Seed per-patch values once; keep edits across rescans."""
+        for row in rows:
+            if not row.recipe or not row.recipe.parameters:
+                continue
+            if row.id not in self._param_values:
+                self._param_values[row.id] = dict(row.values or row.recipe.values)
+
+    def _clear_param_rows(self) -> None:
+        while self.params_form.count():
+            item = self.params_form.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def _render_parameters(self, rows: list[scanner.PatchRow]) -> None:
+        self._param_row = None
+        self._clear_param_rows()
+        if len(rows) != 1:
+            self.params_box.setVisible(False)
+            return
+        row = rows[0]
+        recipe = row.recipe
+        if recipe is None or not recipe.parameters:
+            self.params_box.setVisible(False)
+            return
+        self._param_row = row
+        values = self._param_values.setdefault(
+            row.id, dict(row.values or recipe.values)
+        )
+        for parameter in recipe.parameters:
+            value = values.get(parameter.id, parameter.default)
+            if parameter.type == "integer":
+                field = QSpinBox()
+                field.setRange(int(parameter.minimum), int(parameter.maximum))
+                field.setSingleStep(max(1, int(parameter.step)))
+                field.setValue(int(value))
+            else:
+                field = QDoubleSpinBox()
+                field.setRange(float(parameter.minimum), float(parameter.maximum))
+                field.setSingleStep(float(parameter.step))
+                step = float(parameter.step)
+                step_text = f"{step:g}"
+                decimals = len(step_text.split(".")[1]) if "." in step_text else 0
+                field.setDecimals(max(0, min(4, decimals)))
+                field.setValue(float(value))
+            if parameter.unit:
+                field.setSuffix(" " + parameter.unit)
+            if parameter.help:
+                field.setToolTip(parameter.help)
+            field.setKeyboardTracking(False)
+            field.valueChanged.connect(
+                lambda changed, pid=parameter.id: self._on_param_changed(pid, changed)
+            )
+            self.params_form.addRow(QLabel(parameter.label), field)
+        self.params_box.setVisible(True)
+        self._update_param_notice()
+
+    def _on_param_changed(self, param_id: str, value) -> None:
+        if self._param_row is None:
+            return
+        self._param_values.setdefault(self._param_row.id, {})[param_id] = value
+        self._update_param_notice()
+
+    def _update_param_notice(self) -> None:
+        if self._param_row is None:
+            self.params_notice.setVisible(False)
+            return
+        row = self._param_row
+        values = self._param_values.get(row.id, {})
+        base = row.values or {}
+        changed = any(
+            abs(
+                float(values.get(p.id, p.default))
+                - float(base.get(p.id, p.default))
+            )
+            > 1e-9
+            for p in (row.recipe.parameters if row.recipe else [])
+        )
+        if row.revertible and changed:
+            self.params_notice.setText(
+                "This patch is already applied. Revert it before changing these options."
+            )
+            self.params_notice.setVisible(True)
+        else:
+            self.params_notice.setVisible(False)
+
+    def _reset_params(self) -> None:
+        row = self._param_row
+        if row is None or row.recipe is None:
+            return
+        self._param_values[row.id] = {
+            parameter.id: parameter.default for parameter in row.recipe.parameters
+        }
+        self._render_parameters([row])
+
     # -- operations ------------------------------------------------------
     def _confirm(self, rows: list[scanner.PatchRow], verb: str, notes: list[str]) -> bool:
         names = "".join(f"<li>{html.escape(row.name)}</li>" for row in rows)
@@ -565,7 +704,24 @@ class MainWindow(QMainWindow):
             return
 
         store = self._store(install)
-        recipes = [row.recipe for row in rows]
+        recipes = []
+        for row in rows:
+            recipe = row.recipe
+            values = self._param_values.get(row.id, {})
+            if recipe.parameters:
+                values = {
+                    parameter.id: values.get(parameter.id, parameter.default)
+                    for parameter in recipe.parameters
+                }
+                recipe = recipe.with_values(values)
+                notes.append(
+                    f"{recipe.name}: "
+                    + ", ".join(
+                        f"{parameter.label} {recipe.values[parameter.id]:g}{parameter.unit}"
+                        for parameter in recipe.parameters
+                    )
+                )
+            recipes.append(recipe)
 
         self._set_busy(True, "Applying…")
 

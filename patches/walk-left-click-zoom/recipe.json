@@ -2,18 +2,34 @@
   "schema": 1,
   "id": "walk-left-click-zoom",
   "name": "Walk mode: left-click zoom",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "authors": [
     "Blumlaut"
   ],
   "description": "While walking (F9), hold the left mouse button to zoom in. The zoom only works while the game window is active and the pointer is inside it. Release the button to return to the normal view. Does not affect driving or the free camera.",
+  "parameters": [
+    {
+      "id": "zoomed_fov",
+      "label": "Zoomed FOV",
+      "type": "float",
+      "default": 30,
+      "min": 10,
+      "max": 50,
+      "step": 1,
+      "unit": "Â°",
+      "help": "Field of view while holding the left mouse button while walking."
+    }
+  ],
   "game": {
     "exe": "AssettoCorsaEVO.exe",
     "compatibility": [
       "version:0.10.1+release.112",
       "steam:27315482"
     ],
-    "tested_with": []
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
   },
   "changes": [
     {
@@ -40,7 +56,14 @@
       ],
       "write_at": 40,
       "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
-      "patch": "48 83 EC 70 B9 01 00 00 00 FF 15 39 89 99 05 66 85 C0 0F 89 D8 00 00 00 48 8D 0D E3 00 00 00 FF 15 43 7B 99 05 48 85 C0 0F 84 C2 00 00 00 48 89 C1 48 8D 15 D5 00 00 00 FF 15 9A 79 99 05 48 85 C0 0F 84 A9 00 00 00 FF D0 48 85 C0 0F 84 9E 00 00 00 48 89 44 24 28 48 8B 4C 24 28 48 8D 54 24 20 FF 15 89 88 99 05 FF 15 83 7B 99 05 3B 44 24 20 0F 85 79 00 00 00 48 8B 4C 24 28 48 8D 54 24 38 FF 15 A1 89 99 05 85 C0 0F 84 61 00 00 00 48 8D 4C 24 30 FF 15 16 89 99 05 85 C0 0F 84 4E 00 00 00 48 8B 4C 24 28 48 8D 54 24 30 FF 15 9E 89 99 05 85 C0 0F 84 36 00 00 00 8B 44 24 30 85 C0 0F 88 2A 00 00 00 3B 44 24 40 0F 83 20 00 00 00 8B 44 24 34 85 C0 0F 88 14 00 00 00 3B 44 24 44 0F 83 0A 00 00 00 B8 00 00 F0 41 E9 05 00 00 00 B8 00 00 48 42 48 83 C4 70 41 89 47 28 E9 B5 FE FF FF 75 73 65 72 33 32 2E 64 6C 6C 00 47 65 74 46 6F 72 65 67 72 6F 75 6E 64 57 69 6E 64 6F 77 00",
+      "patch": [
+        "48 83 EC 70 B9 01 00 00 00 FF 15 39 89 99 05 66 85 C0 0F 89 D8 00 00 00 48 8D 0D E3 00 00 00 FF 15 43 7B 99 05 48 85 C0 0F 84 C2 00 00 00 48 89 C1 48 8D 15 D5 00 00 00 FF 15 9A 79 99 05 48 85 C0 0F 84 A9 00 00 00 FF D0 48 85 C0 0F 84 9E 00 00 00 48 89 44 24 28 48 8B 4C 24 28 48 8D 54 24 20 FF 15 89 88 99 05 FF 15 83 7B 99 05 3B 44 24 20 0F 85 79 00 00 00 48 8B 4C 24 28 48 8D 54 24 38 FF 15 A1 89 99 05 85 C0 0F 84 61 00 00 00 48 8D 4C 24 30 FF 15 16 89 99 05 85 C0 0F 84 4E 00 00 00 48 8B 4C 24 28 48 8D 54 24 30 FF 15 9E 89 99 05 85 C0 0F 84 36 00 00 00 8B 44 24 30 85 C0 0F 88 2A 00 00 00 3B 44 24 40 0F 83 20 00 00 00 8B 44 24 34 85 C0 0F 88 14 00 00 00 3B 44 24 44 0F 83 0A 00 00 00 B8",
+        {
+          "param": "zoomed_fov",
+          "as": "float32le"
+        },
+        "E9 05 00 00 00 B8 00 00 48 42 48 83 C4 70 41 89 47 28 E9 B5 FE FF FF 75 73 65 72 33 32 2E 64 6C 6C 00 47 65 74 46 6F 72 65 67 72 6F 75 6E 64 57 69 6E 64 6F 77 00"
+      ],
       "guards": [
         "CC CC CC CC CC CC CC CC"
       ],

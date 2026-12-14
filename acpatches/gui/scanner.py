@@ -49,6 +49,7 @@ class PatchRow:
     detail: str = ""
     plan: object | None = None
     changes: list[dict] = field(default_factory=list)
+    values: dict = field(default_factory=dict)
 
     @property
     def id(self) -> str:
@@ -149,6 +150,22 @@ def describe_plan(plan, recipe: Recipe) -> list[dict]:
     return rows
 
 
+def _row_values(recipe: Recipe, entry: dict | None = None) -> dict:
+    """Values shown in the editor: applied values when known, else defaults."""
+    values = dict(recipe.values)
+    if entry:
+        params = recipe.parameter_map()
+        for pid, value in (entry.get("parameters") or {}).items():
+            parameter = params.get(pid)
+            if parameter is None:
+                continue
+            try:
+                values[pid] = parameter.coerce(value)
+            except recipes_mod.RecipeError:
+                pass
+    return values
+
+
 def scan(
     patch_dir: str | pathlib.Path,
     install: Install | None = None,
@@ -171,7 +188,12 @@ def scan(
     if install is None:
         for recipe in recipes:
             result.rows.append(
-                PatchRow(recipe, KIND_UNAVAILABLE, "select or install the game")
+                PatchRow(
+                    recipe,
+                    KIND_UNAVAILABLE,
+                    "select or install the game",
+                    values=dict(recipe.values),
+                )
             )
         return result
 
@@ -203,6 +225,7 @@ def scan(
                     status.get("detail", ""),
                     plan,
                     describe_plan(plan, recipe),
+                    values=_row_values(recipe, entry),
                 )
             )
             continue
@@ -210,7 +233,9 @@ def scan(
         try:
             plan = engine.plan_recipe(recipe, install, None, cache)
         except Exception as exc:  # a bad recipe must not take the list down
-            result.rows.append(PatchRow(recipe, KIND_INVALID, str(exc)))
+            result.rows.append(
+                PatchRow(recipe, KIND_INVALID, str(exc), values=dict(recipe.values))
+            )
             continue
 
         if plan.errors:
@@ -230,7 +255,16 @@ def scan(
                 kind, detail = KIND_PARTIAL, "some sites are already patched"
             else:
                 kind, detail = KIND_APPLICABLE, "; ".join(plan.warnings)
-        result.rows.append(PatchRow(recipe, kind, detail, plan, describe_plan(plan, recipe)))
+        result.rows.append(
+            PatchRow(
+                recipe,
+                kind,
+                detail,
+                plan,
+                describe_plan(plan, recipe),
+                values=dict(recipe.values),
+            )
+        )
 
     result.rows.sort(key=lambda row: (row.kind != KIND_APPLICABLE, row.name.casefold()))
     return result

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import pathlib
+import struct
 import tempfile
 import unittest
 
@@ -266,6 +267,134 @@ class PlanTests(Base):
         self.assertTrue(plan.ok, plan.errors)
         self.assertEqual(plan.hits[0].state, engine.PATCHED)
         self.assertIn("no backup", plan.hits[0].detail)
+
+
+class ParameterTests(Base):
+    def make_param_recipe(self, **overrides):
+        self.exe.write_bytes(b"\x90" * 16 + b"AAAA" + b"\x00" * 8 + b"\x90" * 16)
+        raw = {
+            "schema": 1,
+            "id": "param-patch",
+            "name": "parameter patch",
+            "version": "1.0.0",
+            "parameters": [
+                {
+                    "id": "value",
+                    "label": "Value",
+                    "type": "float",
+                    "default": 1.5,
+                    "min": -2.0,
+                    "max": 3.0,
+                    "step": 0.25,
+                }
+            ],
+            "changes": [
+                {
+                    "kind": "bytes",
+                    "file": "AssettoCorsaEVO.exe",
+                    "anchors": ["41 41 41 41"],
+                    "write_at": 4,
+                    "expect": "00 00 00 00",
+                    "patch": [{"param": "value", "as": "float32le"}],
+                }
+            ],
+        }
+        raw.update(overrides)
+        folder = self.lib / raw["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "recipe.json"
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        return recipemod.load_recipe(path)
+
+    def test_defaults_resolve_into_the_patch(self):
+        recipe = self.make_param_recipe()
+        self.assertEqual(recipe.values, {"value": 1.5})
+        self.assertEqual(recipe.parameters[0].minimum, -2.0)
+        self.assertEqual(recipe.changes[0].patch, struct.pack("<f", 1.5))
+
+        custom = recipe.with_values({"value": 2.25})
+        self.assertEqual(custom.values, {"value": 2.25})
+        self.assertEqual(custom.changes[0].patch, struct.pack("<f", 2.25))
+        # The loaded recipe is not mutated by a per-selection override.
+        self.assertEqual(recipe.changes[0].patch, struct.pack("<f", 1.5))
+
+    def test_custom_value_is_written_and_recorded(self):
+        recipe = self.make_param_recipe().with_values({"value": 2.25})
+        original = self.exe.read_bytes()
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        self.assertEqual(
+            self.exe.read_bytes()[20:24], struct.pack("<f", 2.25)
+        )
+        entry = self.store.load()["patches"]["param-patch"]
+        self.assertEqual(entry["parameters"], {"value": 2.25})
+
+        plan = self.plan(recipe, entry)
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.hits[0].state, engine.PATCHED)
+        self.assertEqual(engine.revert_patch(self.store, "param-patch")["status"], "reverted")
+        self.assertEqual(self.exe.read_bytes(), original)
+
+    def test_bad_parameter_recipe_is_rejected(self):
+        cases = [
+            ({"default": 4.0}, "default must be between"),
+            ({"min": 2.0, "max": 2.0}, "min must be less than max"),
+            ({"type": "integer", "default": 1.5}, "whole number"),
+            ({"step": 0}, "greater than zero"),
+        ]
+        base = {
+            "id": "value",
+            "label": "Value",
+            "type": "float",
+            "default": 1.5,
+            "min": -2.0,
+            "max": 3.0,
+            "step": 0.25,
+        }
+        for change, message in cases:
+            raw = dict(base)
+            raw.update(change)
+            with self.assertRaises(recipemod.RecipeError) as caught:
+                self.make_param_recipe(parameters=[raw])
+            self.assertIn(message, str(caught.exception))
+
+    def test_override_validation_and_unknown_parameter(self):
+        recipe = self.make_param_recipe()
+        with self.assertRaises(recipemod.RecipeError):
+            recipe.with_values({"nope": 1.0})
+        with self.assertRaises(recipemod.RecipeError):
+            recipe.with_values({"value": 9.0})
+        with self.assertRaises(recipemod.RecipeError):
+            recipe.with_values({"value": float("nan")})
+
+    def test_segment_length_must_match_expect(self):
+        good = self.make_param_recipe()
+        raw = json.loads(good.path.read_text())
+        raw["changes"][0]["expect"] = "00 00 00"
+        good.path.write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.load_recipe(good.path)
+
+    def test_cli_overrides_are_applied_to_the_selection(self):
+        from acpatches import cli
+
+        recipe = self.make_param_recipe()
+        selected = cli.apply_overrides([recipe], ["param-patch.value=2.25"])
+        self.assertEqual(selected[0].values, {"value": 2.25})
+        self.assertEqual(selected[0].id, recipe.id)
+        with self.assertRaises(recipemod.RecipeError):
+            cli.apply_overrides([recipe], ["param-patch.value"])
+        with self.assertRaises(recipemod.RecipeError):
+            cli.apply_overrides([recipe], ["other.value=1"])
+        with self.assertRaises(recipemod.RecipeError):
+            cli.apply_overrides([recipe], ["param-patch.nope=1"])
+
+    def test_unknown_parameter_in_segment_is_rejected(self):
+        good = self.make_param_recipe()
+        raw = json.loads(good.path.read_text())
+        raw["changes"][0]["patch"] = [{"param": "missing", "as": "float32le"}]
+        good.path.write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.load_recipe(good.path)
 
 
 class ApplyTests(Base):

@@ -1,10 +1,8 @@
 # Walk mode: lower mouse sensitivity
 
-While walking (F9) the mouse turns a quarter as fast as it does by default.
-
-The game multiplies every mouse movement by the same factor for this mode; the patch
-changes that factor from 2.0 to 0.5. Turning with the keyboard or a gamepad in walk mode
-is slowed by the same amount, because it uses the same factor.
+While walking (F9), the mouse turns more slowly than normal. The amount is adjustable in
+the app: lower values turn more slowly, and the default is 0.5. Turning with the keyboard
+or a gamepad in walk mode uses the same setting. The game's unmodified value is 2.0.
 
 Revert restores the original value. Nothing else about the walking camera changes.
 

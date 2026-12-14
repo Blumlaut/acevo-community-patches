@@ -87,6 +87,46 @@ Exactly one anchor match must hold `expect`, otherwise the patch reports `ambigu
   inversion, a distinctive call, a stack restore), not just its shape.
 - Never anchor on data that the game writes at runtime.
 
+## Adding options
+
+If a patch is built around a number the user might reasonably want to tune, expose it as
+a parameter instead of hard-coding it:
+
+```json
+"parameters": [
+  {
+    "id": "walk_sensitivity",
+    "label": "Walk mouse sensitivity",
+    "type": "float",
+    "default": 0.5,
+    "min": 0.1,
+    "max": 1.5,
+    "step": 0.05,
+    "help": "Lower values turn more slowly while walking."
+  }
+]
+```
+
+Then replace the four bytes of the float constant in the patch with a slot:
+
+```json
+"patch": [{"param": "walk_sensitivity", "as": "float32le"}]
+```
+
+Or mix literal hex and slots for an instruction immediate:
+
+```json
+"patch": [
+  "B8",
+  {"param": "zoomed_fov", "as": "float32le"},
+  "E9 05 00 00 00"
+]
+```
+
+The slot is always four bytes (`float32le`, `int32le` or `uint32le`), and the finished
+patch must be the same length as `expect`. Defaults must exercise the same values you
+tested; adding a parameter should not silently change an existing patch.
+
 ## Editing inside a package
 
 Add `container` and `file` becomes the path of an entry inside `content.kspkg`:

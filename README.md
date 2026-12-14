@@ -33,8 +33,9 @@ if it isn't, the app will let you point at it once and remembers it.
 
 1. **Tick** the patches you want on the left.
 2. Look at the panel on the right — it tells you exactly what the patch changes.
-3. Press **Apply checked** and confirm.
-4. To undo, tick the patch again and press **Revert checked**.
+3. If the patch has options, adjust them on the right before applying.
+4. Press **Apply checked** and confirm.
+5. To undo, tick the patch again and press **Revert checked**.
 
 Close the game before applying or reverting, otherwise Steam and Windows keep the files
 locked.

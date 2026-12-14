@@ -2,11 +2,24 @@
   "schema": 1,
   "id": "walk-lower-mouse-sensitivity",
   "name": "Walk mode: lower mouse sensitivity",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "authors": [
     "Blumlaut"
   ],
   "description": "Lowers mouse sensitivity while walking (F9) to a quarter of the default. Turning with the keyboard or a gamepad in walk mode is slowed by the same amount.",
+  "parameters": [
+    {
+      "id": "walk_sensitivity",
+      "label": "Walk mouse sensitivity",
+      "type": "float",
+      "default": 0.5,
+      "min": 0.1,
+      "max": 1.5,
+      "step": 0.05,
+      "unit": "",
+      "help": "Lower values turn more slowly while walking. The game's unmodified base value is 2.0."
+    }
+  ],
   "game": {
     "exe": "AssettoCorsaEVO.exe",
     "compatibility": [
@@ -28,7 +41,12 @@
       ],
       "write_at": 20,
       "expect": "00 00 00 40",
-      "patch": "00 00 00 3F",
+      "patch": [
+        {
+          "param": "walk_sensitivity",
+          "as": "float32le"
+        }
+      ],
       "guards": [
         "00 00 AA 42 01 01 01 01"
       ],

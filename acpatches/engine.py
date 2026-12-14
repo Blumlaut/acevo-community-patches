@@ -720,6 +720,7 @@ def apply_plans(
             "version": recipe.version,
             "applied_at": _now(),
             "build": install_build(store),
+            "parameters": dict(recipe.values),
             "files": entry_files,
             "status": "pending-write",
         }

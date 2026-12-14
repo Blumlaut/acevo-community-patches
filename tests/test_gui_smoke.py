@@ -89,6 +89,60 @@ class WindowTests(Base):
             window_module.is_elevated = original
             self.window._update_actions()
 
+    def test_parameter_editor_shows_and_records_changes(self):
+        import json
+
+        from PySide6.QtWidgets import QDoubleSpinBox
+
+        from acpatches import recipe as recipemod
+
+        folder = self.lib / "param"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "param",
+                    "name": "param",
+                    "version": "1.0.0",
+                    "parameters": [
+                        {
+                            "id": "value",
+                            "label": "Value",
+                            "type": "float",
+                            "default": 1.5,
+                            "min": 0.0,
+                            "max": 3.0,
+                            "step": 0.25,
+                        }
+                    ],
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "file": "AssettoCorsaEVO.exe",
+                            "offset": 0,
+                            "expect": "90 90 90 90",
+                            "patch": [{"param": "value", "as": "float32le"}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        recipe = recipemod.load_recipe(folder / "recipe.json")
+        row = scanner.PatchRow(recipe, scanner.KIND_APPLICABLE, values=dict(recipe.values))
+        self.window._render_parameters([row])
+        self.app.processEvents()
+
+        self.assertFalse(self.window.params_box.isHidden())
+        fields = self.window.params_host.findChildren(QDoubleSpinBox)
+        self.assertEqual(len(fields), 1)
+        self.assertAlmostEqual(fields[0].value(), 1.5)
+        fields[0].setValue(2.25)
+        self.app.processEvents()
+        self.assertEqual(self.window._param_values["param"]["value"], 2.25)
+        self.assertFalse(self.window.params_notice.isVisible())
+
     def test_checkbox_toggle_via_model(self):
         result = scanner.scan(self.lib, self.window._install(), None)
         self.window.model.set_rows(result.rows)
