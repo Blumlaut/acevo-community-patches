@@ -2,7 +2,7 @@
 
 Small tweaks for **Assetto Corsa EVO**.
 
-![The app](docs/images/app-light.png)
+![The app](docs/images/app.png)
 
 ## What is this?
 
@@ -35,13 +35,6 @@ Use **Save preset…** to remember which patches are ticked and their options. P
 preset and press **Load** to restore that setup without changing anything until you apply.
 
 Close the game before applying or reverting.
-
-<details>
-<summary>Dark theme, if you prefer</summary>
-
-![The app in dark mode](docs/images/app-dark.png)
-
-</details>
 
 ## Patches
 
