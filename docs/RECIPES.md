@@ -223,13 +223,16 @@ Replaces the entire content of a file inside a package, keeping its size.
 | `container` | yes | the package holding the file |
 | `file` | yes | entry path inside the package |
 | `replace` | yes | file inside the recipe folder that becomes the new content |
-| `pad` | no | `"protobuf"` (default) or `"none"` |
+| `pad` | no | `"protobuf"` (default), `"whitespace"` or `"none"` |
 | `sha256_before` | no | refuse unless the current entry has this digest |
 
 Packages cannot grow or shift, so the replacement must be no larger than the original
 and is padded to the exact original size. With `"protobuf"`, the padding is an unknown
 field that every parser skips, which is how a tiny asset can stand in for a large one.
-The whole original entry is kept in the backup store, so revert restores it exactly.
+With `"whitespace"`, trailing spaces are added, which is useful for text entries such
+as JS, JSON, HTML or CSS. `"none"` requires a replacement that is already exactly the
+right size. The whole original entry is kept in the backup store, so revert restores
+it exactly.
 
 Use this when a change is too large or too structural for a byte edit — replacing a
 mesh, for example. Prefer `kind: "bytes"` when a small edit will do; it keeps the

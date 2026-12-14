@@ -353,6 +353,44 @@ class PayloadPatchTests(unittest.TestCase):
         self.assertTrue(plan.ok, plan.errors)
         self.assertEqual(plan.hits[0].state, engine.PATCHED)
 
+    def test_whitespace_padding_for_text_payload(self):
+        folder = self.lib / "text"
+        folder.mkdir()
+        replacement = b"console.log('hi');"
+        (folder / "new.js").write_bytes(replacement)
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "text",
+                    "name": "text",
+                    "version": "1.0.0",
+                    "changes": [
+                        {
+                            "kind": "payload",
+                            "container": "content.kspkg",
+                            "file": r"content\wall.mesh",
+                            "replace": "new.js",
+                            "pad": "whitespace",
+                            "sha256_before": hashlib.sha256(self.original).hexdigest(),
+                        }
+                    ],
+                }
+            )
+        )
+        recipe = recipemod.load_recipe(folder / "recipe.json")
+        digest = hashlib.sha256(self.pkg.read_bytes()).hexdigest()
+        results = engine.apply_plans(
+            engine.plan_set([recipe], self.install, self.store.load()), self.store
+        )
+        self.assertEqual(results[0]["status"], "applied")
+        patched = self.payload()
+        self.assertEqual(len(patched), len(self.original))
+        self.assertEqual(patched[: len(replacement)], replacement)
+        self.assertEqual(patched[len(replacement) :], b" " * (len(self.original) - len(replacement)))
+        self.assertEqual(engine.revert_patch(self.store, "text")["status"], "reverted")
+        self.assertEqual(hashlib.sha256(self.pkg.read_bytes()).hexdigest(), digest)
+
     def test_foreign_content_is_refused_by_sha(self):
         # same length, different content: what a game update would look like
         scrambled = bytes(byte ^ 0xFF for byte in self.original)

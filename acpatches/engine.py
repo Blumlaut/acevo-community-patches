@@ -152,6 +152,14 @@ def _read(path: pathlib.Path) -> bytes:
         raise PatchError(f"cannot read {path}: {exc}") from None
 
 
+def _pad_payload(change: Change, replacement: bytes, size: int) -> bytes:
+    if change.pad == "protobuf":
+        return kspkg.pad_protobuf(replacement, size)
+    if change.pad == "whitespace":
+        return kspkg.pad_whitespace(replacement, size)
+    return replacement
+
+
 def _patched_variant(change: Change, text: str):
     """Anchor with the write site already replaced by the patch bytes.
 
@@ -311,11 +319,7 @@ def plan_recipe(
                     plan.errors.append(f"{change.file}: cannot read replacement ({exc})")
                     continue
                 try:
-                    wanted = (
-                        kspkg.pad_protobuf(replacement, len(payload))
-                        if change.pad == "protobuf"
-                        else replacement
-                    )
+                    wanted = _pad_payload(change, replacement, len(payload))
                 except kspkg.KsPkgError as exc:
                     plan.errors.append(f"{change.file}: {exc}")
                     continue
@@ -728,11 +732,7 @@ def plan_update(
                     replacement = (
                         recipe.directory / (change.replace or "")
                     ).resolve().read_bytes()
-                    wanted = (
-                        kspkg.pad_protobuf(replacement, len(payload))
-                        if change.pad == "protobuf"
-                        else replacement
-                    )
+                    wanted = _pad_payload(change, replacement, len(payload))
                 except (OSError, kspkg.KsPkgError) as exc:
                     plan.errors.append(f"{change.file}: {exc}")
                     continue
@@ -930,11 +930,7 @@ def apply_plans(
                 replacement = (
                     recipe.directory / (change.replace or "")
                 ).resolve().read_bytes()
-                patched = (
-                    kspkg.pad_protobuf(replacement, len(payload))
-                    if change.pad == "protobuf"
-                    else replacement
-                )
+                patched = _pad_payload(change, replacement, len(payload))
                 if len(patched) != len(payload):
                     raise PatchError(
                         f"{change.file}: replacement must be exactly "

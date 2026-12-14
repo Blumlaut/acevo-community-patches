@@ -195,6 +195,24 @@ class RecipeTests(Base):
         with self.assertRaises(recipemod.RecipeError):
             recipemod.discover(self.lib)
 
+    def test_invalid_payload_padding_rejected(self):
+        path = make_recipe(self.lib, "bad-pad", anchors=[ANCHOR], guards=GUARDS)
+        folder = path.parent
+        (folder / "new.bin").write_bytes(b"x")
+        raw = json.loads(path.read_text())
+        raw["changes"] = [
+            {
+                "kind": "payload",
+                "container": "content.kspkg",
+                "file": r"content\wall.mesh",
+                "replace": "new.bin",
+                "pad": "zeros",
+            }
+        ]
+        path.write_text(json.dumps(raw))
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.load_recipe(path)
+
     def test_preview_image_discovered_and_validated(self):
         path = make_recipe(self.lib, "previewed", anchors=[ANCHOR], guards=GUARDS)
         folder = path.parent

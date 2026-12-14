@@ -480,8 +480,10 @@ def _change(
         if not source.is_file():
             raise RecipeError(f"{where}.replace: {replace!r} does not exist in the recipe")
         pad = raw.get("pad") or "protobuf"
-        if pad not in ("protobuf", "none"):
-            raise RecipeError(f"{where}.pad: expected 'protobuf' or 'none'")
+        if pad not in ("protobuf", "whitespace", "none"):
+            raise RecipeError(
+                f"{where}.pad: expected 'protobuf', 'whitespace' or 'none'"
+            )
         sha = raw.get("sha256_before")
         if sha is not None and not isinstance(sha, str):
             raise RecipeError(f"{where}.sha256_before: expected a hex digest")

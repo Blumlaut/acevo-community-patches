@@ -107,6 +107,18 @@ def pad_protobuf(data: bytes, size: int) -> bytes:
     raise KsPkgError(f"cannot pad {len(data)} bytes to exactly {size}")
 
 
+def pad_whitespace(data: bytes, size: int) -> bytes:
+    """Grow text content to exactly `size` bytes with trailing spaces.
+
+    Useful for JS, JSON, HTML or CSS entries where trailing whitespace is harmless.
+    """
+    if len(data) > size:
+        raise KsPkgError(
+            f"replacement is {len(data)} bytes, larger than the {size} it must fill"
+        )
+    return data + b" " * (size - len(data))
+
+
 class Entry:
     __slots__ = (
         "index",
