@@ -1,0 +1,137 @@
+# Recipe reference
+
+A recipe is a JSON object in its own folder, named `recipe.json`:
+
+```
+patches/
+  eifel-free-roam-no-respawn/
+    recipe.json
+    README.md          (optional, shown by nothing yet but good practice)
+    files/...          (only for kind "file")
+```
+
+`acpatches list` discovers every `recipe.json` under the patch directory (default
+`patches/`), recursively, and rejects duplicate ids.
+
+Nothing in a recipe is executed. The engine only reads it.
+
+## Top level
+
+| field | required | meaning |
+| --- | --- | --- |
+| `schema` | yes | must be `1` |
+| `id` | yes | stable identifier, `[A-Za-z0-9._-]+`; never reuse for a different patch |
+| `name` | yes | human readable name |
+| `version` | yes | the patch's own version (not the game's) |
+| `authors` | no | list of names |
+| `description` | no | what it does and what it does not do |
+| `requires` | no | patch ids that must also be applied (or already applied) |
+| `conflicts` | no | patch ids that cannot be applied together |
+| `game` | no | target executable and supported builds |
+| `changes` | yes | non-empty list of changes |
+
+### `game`
+
+```json
+"game": { "exe": "AssettoCorsaEVO.exe", "builds": ["sha256:856af8…"] }
+```
+
+`builds` is optional. When present and the installed executable is not listed, the patch
+still plans, but with a warning — builds change for reasons unrelated to the code you
+patch. Leave it out for pattern-anchored patches that should survive updates.
+
+Get a build key with `acpatches list --json` or `python -c "from acpatches.target import
+Install; print(Install(r'<game dir>').build_key())"`.
+
+## `changes[]`
+
+Each change is exactly one of two kinds.
+
+### `kind: "bytes"`
+
+| field | required | meaning |
+| --- | --- | --- |
+| `file` | yes | path relative to the game folder |
+| `region` | no | PE section to scan (`.text` for code); omit to scan the whole file |
+| `anchors` | one locator | hex patterns with `??` wildcards; the site is `match + write_at` |
+| `offset` | one locator | absolute file offset |
+| `rva` | one locator | virtual address relative to the image base |
+| `write_at` | no | offset from the anchor match to the write site (default 0) |
+| `expect` | yes | the bytes that must be there now; recorded for the revert |
+| `patch` | yes | the bytes to write |
+| `guards` | no | byte strings that must also appear, forward from the write site |
+| `guard_window` | no | how far forward to look for guards (default 128) |
+
+Exactly one locator (`anchors`, `offset`, or `rva`) is allowed. Anchors are tried in
+order and their matches are pooled, so list every variant of the code shape you accept.
+
+Matching has no tolerance for guesswork:
+
+- every pooled candidate must hold `expect` (and the guards) to count as **clean**;
+- a candidate holding `patch` instead counts as **already patched** — the engine derives
+  that signature from `expect`/`patch`, which is how it recognises work done by another
+  tool;
+- one clean candidate → appliable; more than one → `ambiguous`; none → `not_found`.
+
+Both refusals leave the file untouched.
+
+### `kind: "file"`
+
+| field | required | meaning |
+| --- | --- | --- |
+| `target` | yes | path inside the game folder |
+| `replace` | yes | file inside the recipe folder that replaces it |
+| `sha256_before` | no | refuse unless the current file has this digest |
+
+The original is copied into the backup store before the replacement, so revert is a
+restore rather than a reconstruction. Use this for small files (settings, configs). Do
+not use it for `content.kspkg`.
+
+## Passing `expect`/`patch` sizes
+
+`patch` may be shorter than `expect` (common: turn the first instruction into `ret`). If
+it is longer, an anchor is required so the engine knows what it is overwriting — recipes
+that would silently overwrite following bytes are rejected at load time.
+
+## What a good patch looks like
+
+- Patch as little as possible: a return value, a branch, a limit. Every extra byte is
+  another way to break.
+- Anchor on the code shape the compiler produced, not on an offset, and wildcard the
+  displacement bytes. Displacements move; instruction sequences rarely do.
+- Add `guards` that identify *which* function you found, not just that some function
+  matched. The Eifel recipe requires both the `xor al, 1` inversion and the stack
+  restore, so a lookalike cannot be patched by accident.
+- Run `validate` (warns about offset pinning) and `plan` against an unpatched install
+  before publishing. `plan` must report exactly one hit.
+- Say in `description` what the patch does *not* cover.
+
+## Versioning
+
+`version` is the patch's version. Bump it whenever the change set changes. Two recipes
+with the same `id` in a library are rejected, so a library can be a plain git repository
+where the newest recipe file wins by review, not by search order.
+
+## State, backups, and what lives where
+
+```
+%LOCALAPPDATA%\ACEVO-Community-Patches\<install key>\
+  state.json                    what this tool applied, with original bytes
+  backups\<patch id>\<file>.<sha>.bak    whole files, for kind "file"
+```
+
+One state folder per game folder (keyed by its path), so a second install never shares a
+backup. `status` compares the recorded state against the files on disk and reports
+`drifted` when something else changed them — that is the signal to re-apply rather than
+revert.
+
+## Troubleshooting
+
+| message | meaning |
+| --- | --- |
+| `no match for the anchor pattern` | game updated, or the recipe is for another build |
+| `ambiguous: N clean / M patched matches` | anchor too generic; add guards or more fixed bytes |
+| `candidate(s) but none hold the expected bytes` | something is there, but not what the recipe expects |
+| `already patched (no backup recorded by this tool)` | another tool applied this; this tool cannot revert it |
+| `changed by something else since we patched it` | Steam update or third-party edit; revert is refused |
+| `overlaps patch X at 0x…` | two selected patches write the same bytes |

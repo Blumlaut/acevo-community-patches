@@ -1,0 +1,393 @@
+"""Command line front end.
+
+Deliberately boring: every command is usable both by a person and by a script
+(`--json`), and nothing here writes unless the command says so.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import sys
+
+from . import engine, recipe as recipes_mod
+from .recipe import Recipe, RecipeError
+from .store import Store
+from .target import Install, TargetError, is_admin, is_running
+
+DEFAULT_PATCH_DIR = "patches"
+
+
+# ---------------------------------------------------------------------------
+# selection
+# ---------------------------------------------------------------------------
+
+
+def _looks_like_path(token: str) -> bool:
+    return token.endswith(".json") or "/" in token or "\\" in token
+
+
+def load_selection(tokens: list[str], patch_dir: pathlib.Path) -> list[Recipe]:
+    if not tokens:
+        raise RecipeError("no patches selected")
+    library = None
+    selected: list[Recipe] = []
+    for token in tokens:
+        if _looks_like_path(token):
+            selected.append(recipes_mod.load_recipe(token))
+            continue
+        if library is None:
+            if not patch_dir.is_dir():
+                raise RecipeError(f"patch directory not found: {patch_dir}")
+            library = {r.id: r for r in recipes_mod.discover(patch_dir)}
+        if token not in library:
+            known = ", ".join(sorted(library)) or "none"
+            raise RecipeError(f"unknown patch {token!r} (available: {known})")
+        selected.append(library[token])
+
+    seen: set[str] = set()
+    for recipe in selected:
+        if recipe.id in seen:
+            raise RecipeError(f"patch {recipe.id!r} selected twice")
+        seen.add(recipe.id)
+    return selected
+
+
+def load_all(patch_dir: pathlib.Path) -> list[Recipe]:
+    if not patch_dir.is_dir():
+        raise RecipeError(f"patch directory not found: {patch_dir}")
+    return recipes_mod.discover(patch_dir)
+
+
+# ---------------------------------------------------------------------------
+# output
+# ---------------------------------------------------------------------------
+
+
+def _table(rows: list[list[str]], headers: list[str]) -> str:
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            widths[i] = max(widths[i], len(cell))
+    lines = ["  ".join(h.ljust(widths[i]) for i, h in enumerate(headers)).rstrip()]
+    lines.append("  ".join("-" * widths[i] for i in range(len(headers))))
+    for row in rows:
+        lines.append("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip())
+    return "\n".join(lines)
+
+
+def _emit(args, payload) -> None:
+    if args.json:
+        print(json.dumps(payload, indent=2))
+        return
+    print(payload)
+
+
+# ---------------------------------------------------------------------------
+# commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_list(args, install: Install | None) -> int:
+    available = load_all(args.patch_dir)
+    store = Store(install.directory) if install else None
+    state = store.load() if store else {"patches": {}}
+    rows = []
+    for recipe in available:
+        entry = state["patches"].get(recipe.id)
+        if entry:
+            status = engine._status_from_entry(store, recipe.id, entry)["status"]
+        elif args.check and install is not None:
+            # Accurate state for patches we did not apply (e.g. another tool
+            # patched the file). Reads each target file once per patch.
+            plan = engine.plan_recipe(recipe, install)
+            status = plan.describe_state() if plan.ok else "unresolved"
+        else:
+            status = "not applied"
+        targets = ", ".join(sorted({c.file for c in recipe.changes}))
+        rows.append([recipe.id, recipe.version, status, targets])
+    if args.json:
+        print(
+            json.dumps(
+                [
+                    {
+                        "id": r.id,
+                        "version": r.version,
+                        "status": row[2],
+                        "targets": row[3],
+                        "name": r.name,
+                        "description": r.description,
+                    }
+                    for r, row in zip(available, rows)
+                ],
+                indent=2,
+            )
+        )
+    else:
+        print(_table(rows, ["id", "version", "status", "targets"]))
+    return 0
+
+
+def cmd_validate(args, install: Install | None) -> int:
+    targets = (
+        [recipes_mod.load_recipe(t) for t in args.targets]
+        if args.targets
+        else load_all(args.patch_dir)
+    )
+    failures = 0
+    for recipe in targets:
+        problems = []
+        for index, change in enumerate(recipe.changes):
+            if change.kind == "bytes" and not change.anchors:
+                problems.append(
+                    f"changes[{index}]: pinned to an offset; it will break on the next "
+                    "game update unless that is intentional"
+                )
+        label = "ok" if not problems else "warn"
+        print(f"{label:4}  {recipe.id} v{recipe.version}  ({len(recipe.changes)} change(s))")
+        for problem in problems:
+            print(f"      {problem}")
+        if problems:
+            failures += 1
+    return 0 if failures == 0 else 0 if not args.strict else 1
+
+
+def cmd_plan(args, install: Install | None) -> int:
+    if install is None:
+        raise TargetError("planning needs a game folder (pass --game-dir)")
+    selection = load_selection(args.targets, args.patch_dir)
+    store = Store(install.directory)
+    plans = engine.plan_set(selection, install, store.load())
+
+    rows = []
+    exit_code = 0
+    for plan in plans:
+        detail = "; ".join(plan.errors + plan.warnings)
+        rows.append(
+            [
+                plan.recipe.id,
+                plan.describe_state(),
+                "refused" if plan.errors else ("warn" if plan.warnings else "ok"),
+                detail,
+            ]
+        )
+        if plan.errors:
+            exit_code = 1
+        for hit in plan.hits:
+            where = f"0x{hit.offset:x}" if hit.offset is not None else "-"
+            rows.append(["", f"  {pathlib.Path(hit.change.file).name} {where}", hit.state, ""])
+    _emit(args, _table(rows, ["patch", "resolves", "verdict", "detail"]))
+    return exit_code
+
+
+def cmd_apply(args, install: Install | None) -> int:
+    if install is None:
+        raise TargetError("applying needs a game folder (pass --game-dir)")
+    selection = load_selection(args.targets, args.patch_dir)
+    store = Store(install.directory)
+    plans = engine.plan_set(selection, install, store.load())
+    results = engine.apply_plans(plans, store, dry_run=args.dry_run)
+    rows = [[r["id"], r["status"], r["detail"]] for r in results]
+    _emit(args, _table(rows, ["patch", "result", "detail"]) if not args.json else results)
+    if any(r["status"] in ("failed", "refused") for r in results):
+        return 1
+    return 0
+
+
+def cmd_revert(args, install: Install | None) -> int:
+    if install is None:
+        raise TargetError("reverting needs a game folder (pass --game-dir)")
+    store = Store(install.directory)
+    state = store.load()
+    if args.all:
+        ids = sorted(state["patches"])
+        if not ids:
+            print("nothing is applied")
+            return 0
+    else:
+        ids = [r.id for r in load_selection(args.targets, args.patch_dir)]
+    results = [
+        engine.revert_patch(store, patch_id, force=args.force, dry_run=args.dry_run)
+        for patch_id in ids
+    ]
+    rows = [[r["id"], r["status"], r["detail"]] for r in results]
+    _emit(args, _table(rows, ["patch", "result", "detail"]) if not args.json else results)
+    if any(r["status"] in ("failed", "refused") for r in results):
+        return 1
+    return 0
+
+
+def cmd_status(args, install: Install | None) -> int:
+    if install is not None:
+        store = Store(install.directory)
+        selection = (
+            load_selection(args.targets, args.patch_dir) if args.targets else None
+        )
+        rows = [[r["id"], r["status"], r["detail"]] for r in engine.status(store, selection)]
+        if not rows:
+            rows = [["-", "nothing applied", "no patch has been applied to this install by this tool"]]
+    else:
+        rows = [["-", "no game folder", "pass --game-dir"]]
+    _emit(args, _table(rows, ["patch", "status", "detail"]) if not args.json else rows)
+    return 0
+
+
+def cmd_info(args, install: Install | None) -> int:
+    recipe = load_selection([args.targets[0]], args.patch_dir)[0]
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "id": recipe.id,
+                    "name": recipe.name,
+                    "version": recipe.version,
+                    "authors": recipe.authors,
+                    "description": recipe.description,
+                    "requires": recipe.requires,
+                    "conflicts": recipe.conflicts,
+                    "builds": recipe.game.builds,
+                    "changes": [
+                        {
+                            "kind": c.kind,
+                            "file": c.file or c.target,
+                            "anchors": c.anchors,
+                            "expect": c.expect.hex(),
+                            "patch": c.patch.hex(),
+                        }
+                        for c in recipe.changes
+                    ],
+                },
+                indent=2,
+            )
+        )
+        return 0
+    print(f"{recipe.name}  [{recipe.id} v{recipe.version}]")
+    if recipe.authors:
+        print(f"by {', '.join(recipe.authors)}")
+    if recipe.description:
+        print()
+        print(recipe.description)
+    print()
+    for index, change in enumerate(recipe.changes):
+        target = change.file if change.kind == "bytes" else change.target
+        print(f"changes[{index}] {change.kind}: {target}")
+        if change.kind == "bytes":
+            for anchor in change.anchors:
+                print(f"    anchor     {anchor}")
+            if change.offset is not None:
+                print(f"    offset     0x{change.offset:x}")
+            if change.rva is not None:
+                print(f"    rva        0x{change.rva:x}")
+            if change.write_at:
+                print(f"    write_at   {change.write_at}")
+            print(f"    expect     {change.expect.hex(' ')}")
+            print(f"    patch      {change.patch.hex(' ')}")
+            for guard in change.guards:
+                print(f"    guard      {guard.hex(' ')}")
+        else:
+            print(f"    replace    {change.replace}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# entry point
+# ---------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="acpatches",
+        description="Apply and revert declarative Assetto Corsa EVO patches.",
+    )
+    parser.add_argument("--game-dir", help="game folder (default: found via Steam)")
+    parser.add_argument(
+        "--patch-dir", default=DEFAULT_PATCH_DIR, type=pathlib.Path, help="recipe library"
+    )
+    parser.add_argument("--json", action="store_true", help="machine readable output")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("list", help="list available patches and their state")
+    p.add_argument(
+        "--check",
+        action="store_true",
+        help="also inspect the files, so patches applied by other tools are shown",
+    )
+
+    p = sub.add_parser("validate", help="check recipes for problems")
+    p.add_argument("targets", nargs="*")
+    p.add_argument("--strict", action="store_true", help="exit non-zero on warnings")
+
+    p = sub.add_parser("plan", help="resolve a selection without writing anything")
+    p.add_argument("targets", nargs="+")
+
+    p = sub.add_parser("apply", help="apply a selection")
+    p.add_argument("targets", nargs="+")
+    p.add_argument("--dry-run", action="store_true")
+
+    p = sub.add_parser("revert", help="restore the original files")
+    p.add_argument("targets", nargs="*")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--force", action="store_true", help="restore even over foreign changes")
+    p.add_argument("--dry-run", action="store_true")
+
+    p = sub.add_parser("status", help="what is applied, and is it intact")
+    p.add_argument("targets", nargs="*")
+
+    p = sub.add_parser("info", help="show what a patch changes")
+    p.add_argument("targets", nargs="+")
+
+    return parser
+
+
+COMMANDS = {
+    "list": cmd_list,
+    "validate": cmd_validate,
+    "plan": cmd_plan,
+    "apply": cmd_apply,
+    "revert": cmd_revert,
+    "status": cmd_status,
+    "info": cmd_info,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+
+    install: Install | None = None
+    try:
+        if args.game_dir:
+            install = Install(args.game_dir)
+        else:
+            try:
+                install = Install.__new__(Install).resolve(None)
+            except TargetError:
+                install = None
+    except TargetError as exc:
+        if args.command in ("plan", "apply", "revert"):
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        print(f"note: {exc}", file=sys.stderr)
+
+    if args.command in ("apply", "revert") and install is not None:
+        if is_running():
+            print("error: Assetto Corsa EVO is running - close the game first", file=sys.stderr)
+            return 2
+        if not is_admin() and not args.dry_run:
+            print(
+                "error: patching Program Files needs elevation - rerun this from an "
+                "elevated prompt, or use --dry-run",
+                file=sys.stderr,
+            )
+            return 2
+
+    try:
+        return COMMANDS[args.command](args, install)
+    except (RecipeError, engine.PatchError, TargetError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

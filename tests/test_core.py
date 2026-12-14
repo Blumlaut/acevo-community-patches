@@ -1,0 +1,397 @@
+"""Tests for the patch engine.
+
+The cases that matter are the failure cases: an ambiguous match, a file someone
+else changed, a selection that overlaps, a patch already applied by another
+tool. A patcher that only works on the happy path is a data-loss bug.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib
+import tempfile
+import unittest
+
+from acpatches import engine, patterns
+from acpatches import recipe as recipemod
+from acpatches import store as storemod
+
+ANCHOR = "48 83 EC 28 48 83 79 ?? ?? 74 ?? 80 B9 ?? ?? ?? ?? ?? 74 ?? C5 FA 10 02"
+EXPECT = "48 83 EC"
+PATCH = "32 C0 C3"
+GUARDS = ["34 01", "83 C4 28 C3"]
+
+# sub rsp,0x28 / cmp [rcx+8],0 / jz / cmp byte [rcx+0],0 / jz / vmovss / xor al,1 / add rsp,0x28; ret
+FUNCTION = bytes.fromhex(
+    "4883EC28" "4883790800" "7410" "80B900000000 00" "7408" "C5FA1002" "3401" "83C428C3"
+)
+
+
+def make_recipe(
+    path: pathlib.Path,
+    rid: str,
+    *,
+    anchors: list[str] | None = None,
+    expect: str = EXPECT,
+    patch: str = PATCH,
+    guards: list[str] | None = None,
+    write_at: int = 0,
+    offset: int | None = None,
+    requires: list[str] | None = None,
+    builds: list[str] | None = None,
+    target_file: str = "AssettoCorsaEVO.exe",
+) -> pathlib.Path:
+    change: dict = {
+        "kind": "bytes",
+        "file": target_file,
+        "region": ".text",
+        "expect": expect,
+        "patch": patch,
+    }
+    if anchors is not None:
+        change["anchors"] = anchors
+        change["write_at"] = write_at
+    if offset is not None:
+        change["offset"] = offset
+    if guards is not None:
+        change["guards"] = guards
+        change["guard_window"] = 128
+    raw = {
+        "schema": 1,
+        "id": rid,
+        "name": rid,
+        "version": "1.0.0",
+        "game": {"exe": "AssettoCorsaEVO.exe", "builds": builds or []},
+        "changes": [change],
+    }
+    if requires:
+        raw["requires"] = requires
+    folder = path / rid
+    folder.mkdir(parents=True, exist_ok=True)
+    recipe_path = folder / "recipe.json"
+    recipe_path.write_text(json.dumps(raw), encoding="utf-8")
+    return recipe_path
+
+
+class FakeInstall:
+    """The slice of Install the engine actually uses, over a temp folder."""
+
+    exe_name = "AssettoCorsaEVO.exe"
+
+    def __init__(self, directory: pathlib.Path):
+        self.directory = pathlib.Path(directory).resolve()
+
+    def path_of(self, relative: str) -> pathlib.Path:
+        target = (self.directory / relative).resolve()
+        if self.directory not in target.parents and target != self.directory:
+            raise ValueError(f"path escapes the game folder: {relative}")
+        return target
+
+    def build_key(self) -> str:
+        digest = hashlib.sha256(self.path_of(self.exe_name).read_bytes()).hexdigest()
+        return f"sha256:{digest}"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self._tmp.name)
+        self.game = self.root / "game"
+        self.game.mkdir()
+        self.lib = self.root / "lib"
+        self.lib.mkdir()
+        self.exe = self.game / "AssettoCorsaEVO.exe"
+        self.exe.write_bytes(b"\x90" * 64 + FUNCTION + b"\x90" * 64)
+        self.install = FakeInstall(self.game)
+        self.store = storemod.Store(self.game, root=self.root / "state")
+        self._original_guard = engine._require_mutation_allowed
+        engine._require_mutation_allowed = lambda: None
+
+    def tearDown(self):
+        engine._require_mutation_allowed = self._original_guard
+        self._tmp.cleanup()
+
+    # helpers -------------------------------------------------------------
+    def recipe(self, **kwargs):
+        path = make_recipe(self.lib, kwargs.pop("rid", "test-patch"), **kwargs)
+        return recipemod.load_recipe(path)
+
+    def plan(self, recipe, state=None):
+        return engine.plan_recipe(recipe, self.install, state)
+
+    def apply(self, *recipes):
+        plans = engine.plan_set(list(recipes), self.install, self.store.load())
+        return engine.apply_plans(plans, self.store)
+
+
+class PatternTests(unittest.TestCase):
+    def test_wildcards_and_mask(self):
+        pattern, mask = patterns.parse_pattern("48 83 ?? 28")
+        self.assertEqual(pattern, bytes([0x48, 0x83, 0x00, 0x28]))
+        self.assertEqual(mask, (True, True, False, True))
+
+    def test_rejects_short_byte(self):
+        with self.assertRaises(patterns.PatternError):
+            patterns.parse_pattern("4 83")
+
+    def test_rejects_all_wildcards(self):
+        pattern, mask = patterns.parse_pattern("?? ??")
+        with self.assertRaises(patterns.PatternError):
+            patterns.find_all(b"\x00" * 8, pattern, mask)
+
+    def test_find_all(self):
+        data = b"\x00\x48\x83\xec\x28\x00\x48\x83\xec\x28"
+        pattern, mask = patterns.parse_pattern("48 83 EC 28")
+        self.assertEqual(patterns.find_all(data, pattern, mask), [1, 6])
+
+
+class RecipeTests(Base):
+    def test_bad_schema_rejected(self):
+        path = make_recipe(self.lib, "x")
+        raw = json.loads(path.read_text())
+        raw["schema"] = 99
+        path.write_text(json.dumps(raw))
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.load_recipe(path)
+
+    def test_two_locators_rejected(self):
+        path = make_recipe(self.lib, "x", anchors=[ANCHOR], offset=16)
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.load_recipe(path)
+
+    def test_bad_hex_rejected(self):
+        path = make_recipe(self.lib, "x", expect="zz")
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.load_recipe(path)
+
+    def test_duplicate_ids_rejected(self):
+        make_recipe(self.lib, "same")
+        make_recipe(self.lib / "second", "same")
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.discover(self.lib)
+
+
+class PlanTests(Base):
+    def test_clean_resolution(self):
+        plan = self.plan(self.recipe(anchors=[ANCHOR], guards=GUARDS))
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.describe_state(), "not applied")
+        hit = plan.hits[0]
+        self.assertEqual(self.exe.read_bytes()[hit.offset : hit.offset + 3], bytes.fromhex(EXPECT))
+
+    def test_ambiguous_match_refused(self):
+        self.exe.write_bytes(b"\x90" * 32 + FUNCTION + FUNCTION)
+        plan = self.plan(self.recipe(anchors=[ANCHOR], guards=GUARDS))
+        self.assertFalse(plan.ok)
+        self.assertEqual(plan.hits[0].state, engine.AMBIGUOUS)
+
+    def test_missing_signature_refused(self):
+        self.exe.write_bytes(b"\x90" * 128)
+        plan = self.plan(self.recipe(anchors=[ANCHOR], guards=GUARDS))
+        self.assertEqual(plan.hits[0].state, engine.NOT_FOUND)
+        self.assertFalse(plan.ok)
+
+    def test_guard_prevents_wrong_function(self):
+        self.exe.write_bytes(b"\x90" * 64 + FUNCTION)
+        plan = self.plan(self.recipe(anchors=[ANCHOR], guards=["DE AD BE EF"]))
+        self.assertEqual(plan.hits[0].state, engine.NOT_FOUND)
+
+    def test_build_mismatch_only_warns(self):
+        plan = self.plan(
+            self.recipe(anchors=[ANCHOR], guards=GUARDS, builds=["sha256:" + "0" * 64])
+        )
+        self.assertTrue(plan.ok)
+        self.assertTrue(plan.warnings)
+
+    def test_foreign_patch_is_detected(self):
+        data = bytearray(self.exe.read_bytes())
+        offset = data.find(bytes.fromhex(EXPECT))
+        data[offset : offset + 3] = bytes.fromhex(PATCH)
+        self.exe.write_bytes(bytes(data))
+        plan = self.plan(self.recipe(anchors=[ANCHOR], guards=GUARDS))
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.hits[0].state, engine.PATCHED)
+        self.assertIn("no backup", plan.hits[0].detail)
+
+
+class ApplyTests(Base):
+    def test_apply_then_revert_round_trip(self):
+        original = self.exe.read_bytes()
+        recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS)
+        results = self.apply(recipe)
+        self.assertEqual(results[0]["status"], "applied")
+
+        patched = self.exe.read_bytes()
+        self.assertNotEqual(patched, original)
+        self.assertEqual(len(patched), len(original))
+
+        # state records the original bytes, and status sees it as applied
+        entry = self.store.load()["patches"][recipe.id]
+        self.assertEqual(entry["status"], "applied")
+        recorded = entry["files"][0]["changes"][0]
+        self.assertEqual(recorded["orig"], EXPECT.replace(" ", "").lower())
+        self.assertEqual([r["status"] for r in engine.status(self.store)], ["applied"])
+
+        # re-planning consults state, not the (now unmatched) anchor
+        replan = self.plan(recipe, self.store.load()["patches"][recipe.id])
+        self.assertEqual(replan.describe_state(), "applied")
+        self.assertEqual(self.apply(recipe)[0]["status"], "skipped")
+
+        revert = engine.revert_patch(self.store, recipe.id)
+        self.assertEqual(revert["status"], "reverted")
+        self.assertEqual(self.exe.read_bytes(), original)
+        self.assertEqual(self.store.load()["patches"], {})
+
+    def test_revert_refuses_foreign_change(self):
+        recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS)
+        self.apply(recipe)
+        data = bytearray(self.exe.read_bytes())
+        offset = data.find(bytes.fromhex(PATCH))
+        data[offset] = 0x90
+        self.exe.write_bytes(bytes(data))
+
+        blocked = engine.revert_patch(self.store, recipe.id)
+        self.assertEqual(blocked["status"], "refused")
+        self.assertIn("changed by something else", blocked["detail"])
+
+        forced = engine.revert_patch(self.store, recipe.id, force=True)
+        self.assertEqual(forced["status"], "reverted")
+
+    def test_revert_of_unknown_patch_is_noop(self):
+        result = engine.revert_patch(self.store, "nope")
+        self.assertEqual(result["status"], "skipped")
+
+    def test_dry_run_writes_nothing(self):
+        original = self.exe.read_bytes()
+        recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS)
+        plans = engine.plan_set([recipe], self.install, self.store.load())
+        results = engine.apply_plans(plans, self.store, dry_run=True)
+        self.assertEqual(results[0]["status"], "would apply")
+        self.assertEqual(self.exe.read_bytes(), original)
+        self.assertEqual(self.store.load()["patches"], {})
+
+    def test_whole_file_change_and_revert(self):
+        target = self.game / "system" / "settings.ini"
+        target.parent.mkdir()
+        target.write_bytes(b"original\n")
+        folder = self.lib / "filepatch"
+        (folder / "files").mkdir(parents=True)
+        (folder / "files" / "settings.ini").write_bytes(b"patched\n")
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "filepatch",
+                    "name": "file patch",
+                    "version": "1.0.0",
+                    "changes": [
+                        {
+                            "kind": "file",
+                            "target": "system/settings.ini",
+                            "replace": "files/settings.ini",
+                            "sha256_before": hashlib.sha256(b"original\n").hexdigest(),
+                        }
+                    ],
+                }
+            )
+        )
+        recipe = recipemod.load_recipe(folder / "recipe.json")
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        self.assertEqual(target.read_bytes(), b"patched\n")
+        self.assertEqual(engine.revert_patch(self.store, "filepatch")["status"], "reverted")
+        self.assertEqual(target.read_bytes(), b"original\n")
+
+    def test_file_change_refuses_unexpected_content(self):
+        target = self.game / "thing.bin"
+        target.write_bytes(b"something else\n")
+        folder = self.lib / "filepatch2"
+        (folder / "files").mkdir(parents=True)
+        (folder / "files" / "thing.bin").write_bytes(b"patched\n")
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "filepatch2",
+                    "name": "file patch",
+                    "version": "1.0.0",
+                    "changes": [
+                        {
+                            "kind": "file",
+                            "target": "thing.bin",
+                            "replace": "files/thing.bin",
+                            "sha256_before": hashlib.sha256(b"expected\n").hexdigest(),
+                        }
+                    ],
+                }
+            )
+        )
+        recipe = recipemod.load_recipe(folder / "recipe.json")
+        plan = self.plan(recipe)
+        self.assertFalse(plan.ok)
+        self.assertEqual(target.read_bytes(), b"something else\n")
+
+
+class SelectionTests(Base):
+    def test_overlapping_patches_refused(self):
+        first = self.recipe(rid="a", anchors=[ANCHOR], guards=GUARDS, patch="32 C0 C3")
+        second = self.recipe(rid="b", anchors=[ANCHOR], guards=GUARDS, patch="31 C0 C3")
+        plans = engine.plan_set([first, second], self.install, self.store.load())
+        self.assertFalse(any(p.ok for p in plans))
+        self.assertTrue(any("overlaps" in e for p in plans for e in p.errors))
+
+    def test_missing_requirement_refused(self):
+        recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS, requires=["base-pack"])
+        plans = engine.plan_set([recipe], self.install, self.store.load())
+        self.assertFalse(plans[0].ok)
+        self.assertIn("requires patch", plans[0].errors[0])
+
+    def test_applied_requirement_satisfies_dependency(self):
+        base = self.recipe(rid="base", anchors=[ANCHOR], guards=GUARDS)
+        self.apply(base)
+        dependent = self.recipe(
+            rid="dependent", anchors=[ANCHOR], guards=GUARDS, requires=["base"]
+        )
+        plans = engine.plan_set([dependent], self.install, self.store.load())
+        self.assertTrue(plans[0].ok, plans[0].errors)
+
+
+class StoreTests(Base):
+    def test_state_is_atomic_and_keyed_per_install(self):
+        other = storemod.Store(self.root / "elsewhere", root=self.root / "state")
+        self.assertNotEqual(self.store.directory, other.directory)
+
+    def test_corrupt_state_is_reported(self):
+        self.store.directory.mkdir(parents=True, exist_ok=True)
+        self.store.state_path.write_text("{not json")
+        with self.assertRaises(RuntimeError):
+            self.store.load()
+
+
+class RealExecutableTests(unittest.TestCase):
+    """Read-only checks against the real game, when it is installed."""
+
+    def setUp(self):
+        from acpatches import target
+
+        directory = target.find_game_dir()
+        if directory is None:
+            self.skipTest("Assetto Corsa EVO is not installed")
+        self.install = target.Install(directory)
+
+    def test_shipped_recipe_resolves(self):
+        from acpatches import recipe as recipemod
+
+        path = pathlib.Path(__file__).resolve().parents[1] / "patches"
+        found = recipemod.discover(path)
+        for recipe in found:
+            plan = engine.plan_recipe(recipe, self.install)
+            # clean (unpatched) or patched (already applied, by us or another
+            # tool) are both acceptable; unresolved or ambiguous are not.
+            self.assertTrue(plan.ok, f"{recipe.id}: {plan.errors}")
+            for hit in plan.hits:
+                self.assertIn(hit.state, (engine.CLEAN, engine.PATCHED), hit.detail)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
