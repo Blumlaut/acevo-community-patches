@@ -91,6 +91,32 @@ class WindowTests(Base):
         self.window.model.set_rows(result.rows)
         self.assertEqual(self.window.model.checked_ids(), {result.rows[0].id})
 
+    def test_clicking_the_checkbox_cell_toggles(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        result = scanner.scan(self.lib, self.window._install(), None)
+        self.window.model.set_rows(result.rows)
+        self.app.processEvents()
+        cell = self.window.table.visualRect(self.window.proxy.index(0, 0))
+        point = QPoint(cell.left() + 2, cell.center().y())
+
+        QTest.mouseClick(self.window.table.viewport(), Qt.LeftButton, Qt.NoModifier, point)
+        self.app.processEvents()
+        self.assertEqual(self.window.model.checked_ids(), {result.rows[0].id})
+
+        QTest.mouseClick(self.window.table.viewport(), Qt.LeftButton, Qt.NoModifier, point)
+        self.app.processEvents()
+        self.assertEqual(self.window.model.checked_ids(), set())
+
+        # the patch name column only selects, it never ticks
+        name_cell = self.window.table.visualRect(self.window.proxy.index(0, 1))
+        QTest.mouseClick(
+            self.window.table.viewport(), Qt.LeftButton, Qt.NoModifier, name_cell.center()
+        )
+        self.app.processEvents()
+        self.assertEqual(self.window.model.checked_ids(), set())
+
     def test_incompatible_recipe_is_reported(self):
         path = make_bound_recipe(self.lib)
         recipe = __import__("acpatches.recipe", fromlist=["load_recipe"]).load_recipe(path)

@@ -55,6 +55,20 @@ FILTERS = [
 ]
 
 
+class PatchTableView(QTableView):
+    """Selecting and ticking are separate: the whole checkbox cell toggles."""
+
+    def mousePressEvent(self, event):
+        index = self.indexAt(event.position().toPoint())
+        if index.isValid() and index.column() == 0:
+            state = index.data(Qt.CheckStateRole)
+            new = Qt.Unchecked if state == Qt.Checked else Qt.Checked
+            index.model().setData(index, new, Qt.CheckStateRole)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class TaskSignals(QObject):
     finished = Signal(object)
     failed = Signal(str)
@@ -128,7 +142,7 @@ class MainWindow(QMainWindow):
             self.filter_box.addItem(label)
         self.filter_box.currentIndexChanged.connect(self._apply_filter)
 
-        self.table = QTableView()
+        self.table = PatchTableView()
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
         self.table.sortByColumn(1, Qt.AscendingOrder)
@@ -138,13 +152,13 @@ class MainWindow(QMainWindow):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(30)
         header = self.table.horizontalHeader()
-        header.setMinimumSectionSize(120)
+        header.setMinimumSectionSize(28)
         header.setSectionResizeMode(0, QHeaderView.Fixed)
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.Fixed)
         header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.table.setColumnWidth(0, 34)
+        self.table.setColumnWidth(0, 28)
         self.table.setColumnWidth(3, 78)
         self.table.selectionModel().selectionChanged.connect(self._on_selection)
         self.model.dataChanged.connect(lambda *_: self._update_actions())
@@ -177,6 +191,7 @@ class MainWindow(QMainWindow):
         filter_row.addWidget(self.select_none, 0)
         layout.addLayout(filter_row)
         layout.addWidget(splitter, 1)
+        layout.addWidget(self._build_action_bar())
         self.setCentralWidget(central)
 
         self.progress = QProgressBar()
@@ -192,31 +207,22 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.elevation)
 
     def _build_actions(self) -> None:
-        toolbar = QToolBar("Main")
-        toolbar.setMovable(False)
-        self.addToolBar(toolbar)
-
         self.action_scan = QAction("Rescan", self)
         self.action_scan.setShortcut(QKeySequence.Refresh)
         self.action_scan.triggered.connect(self.refresh)
-        toolbar.addAction(self.action_scan)
-        toolbar.addSeparator()
 
         self.action_apply = QAction("Apply checked", self)
+        self.action_apply.setShortcut(QKeySequence("Ctrl+Return"))
         self.action_apply.triggered.connect(self._apply)
-        toolbar.addAction(self.action_apply)
 
         self.action_revert = QAction("Revert checked", self)
         self.action_revert.triggered.connect(self._revert)
-        toolbar.addAction(self.action_revert)
-        toolbar.addSeparator()
 
         self.action_folder = QAction("Open patch folder", self)
         self.action_folder.triggered.connect(self._open_folder)
-        toolbar.addAction(self.action_folder)
 
         menu = self.menuBar().addMenu("&File")
-        choose = QAction("Choose game folder…", self)
+        choose = QAction("Choose game folder\u2026", self)
         choose.triggered.connect(self._choose_game_dir)
         menu.addAction(choose)
         menu.addAction(self.action_folder)
@@ -231,16 +237,51 @@ class MainWindow(QMainWindow):
         about.triggered.connect(self._about)
         help_menu.addAction(about)
 
+    def _build_action_bar(self) -> QWidget:
+        """The primary actions, as large buttons, at the bottom of the window."""
+        bar = QWidget()
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(0, 4, 0, 0)
+        row.setSpacing(8)
+
+        self.apply_button = QPushButton("Apply checked")
+        self.apply_button.setObjectName("primary")
+        self.apply_button.setMinimumHeight(40)
+        self.apply_button.setMinimumWidth(160)
+        self.apply_button.clicked.connect(self._apply)
+
+        self.revert_button = QPushButton("Revert checked")
+        self.revert_button.setMinimumHeight(40)
+        self.revert_button.setMinimumWidth(150)
+        self.revert_button.clicked.connect(self._revert)
+
+        self.rescan_button = QPushButton("Rescan")
+        self.rescan_button.setMinimumHeight(40)
+        self.rescan_button.clicked.connect(self.refresh)
+
+        self.folder_button = QPushButton("Patch folder")
+        self.folder_button.setMinimumHeight(40)
+        self.folder_button.clicked.connect(self._open_folder)
+
+        row.addWidget(self.apply_button)
+        row.addWidget(self.revert_button)
+        row.addStretch(1)
+        row.addWidget(self.rescan_button)
+        row.addWidget(self.folder_button)
+        return bar
+
     # -- state -----------------------------------------------------------
     def _set_busy(self, busy: bool, message: str = "") -> None:
         self._busy = busy
         self.progress.setVisible(busy)
         self.action_scan.setEnabled(not busy)
+        self.rescan_button.setEnabled(not busy)
         self.select_all.setEnabled(not busy)
         self.select_none.setEnabled(not busy)
         if busy:
             self.action_apply.setEnabled(False)
             self.action_revert.setEnabled(False)
+        self._sync_buttons()
         if busy:
             self.statusBar().showMessage(message, 0)
         else:
@@ -253,6 +294,14 @@ class MainWindow(QMainWindow):
 
     def _store(self, install) -> Store:
         return Store(install.directory)
+
+    def _sync_buttons(self) -> None:
+        for action, button in (
+            (self.action_apply, self.apply_button),
+            (self.action_revert, self.revert_button),
+        ):
+            button.setEnabled(action.isEnabled())
+            button.setToolTip(action.toolTip())
 
     def refresh(self) -> None:
         if self._busy:
@@ -308,9 +357,7 @@ class MainWindow(QMainWindow):
         if self.result.build:
             text += f"  ·  game {self.result.build}"
         self.summary.setText(text)
-        self.elevation.setText(
-            "administrator" if self.result.elevated else "standard user"
-        )
+        self.elevation.setText("administrator" if self.result.elevated else "")
 
     def _update_banner(self) -> None:
         if self.result.game_running:
@@ -325,11 +372,13 @@ class MainWindow(QMainWindow):
             self.banner.setVisible(True)
             self.banner_action.setVisible(False)
             return
-        if not is_elevated():
+        elevated = is_elevated()
+        self.banner_action.setVisible(False)
+        if not elevated:
             self.banner.setText("Applying patches needs administrator rights.")
             self.banner.setVisible(True)
-            self.banner_action.setVisible(True)
             self.banner_action.setText("Run as administrator")
+            self.banner_action.setVisible(True)
             return
         self.banner.setVisible(False)
 
@@ -384,6 +433,7 @@ class MainWindow(QMainWindow):
             self.action_revert.setToolTip(
                 "" if revert_ready else "None of the ticked patches can be reverted"
             )
+        self._sync_buttons()
 
     def _render_details(self, rows: list[scanner.PatchRow]) -> None:
         if not rows:

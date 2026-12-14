@@ -90,12 +90,20 @@ class PatchTableModel(QAbstractTableModel):
             return False
         if role != Qt.CheckStateRole:
             return False
-        row = self._rows[index.row()]
-        if value == Qt.Checked or value == Qt.CheckState.Checked:
-            self._checked.add(row.id)
-        else:
-            self._checked.discard(row.id)
-        self.dataChanged.emit(index, index, [Qt.CheckStateRole])
+        # Views and delegates hand this back as a plain int, and PySide6 enums
+        # are strict, so 2 != Qt.CheckState.Checked. Coerce, and never raise out
+        # of a method Qt calls from C++ - an exception there crashes the process.
+        try:
+            state = value if isinstance(value, Qt.CheckState) else Qt.CheckState(value)
+        except (TypeError, ValueError):
+            return False
+        if 0 <= index.row() < len(self._rows):
+            row = self._rows[index.row()]
+            if state == Qt.CheckState.Checked:
+                self._checked.add(row.id)
+            else:
+                self._checked.discard(row.id)
+            self.dataChanged.emit(index, index, [Qt.CheckStateRole])
         return True
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
