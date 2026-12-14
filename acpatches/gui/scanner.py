@@ -227,8 +227,11 @@ def scan(
                 "drifted": KIND_DRIFTED,
                 "files missing": KIND_UNRESOLVED,
             }.get(status["status"], KIND_UNRESOLVED)
-            plan = engine.plan_recipe(recipe, install, entry, cache)
             applied_version = str(entry.get("version") or "")
+            if kind == KIND_APPLIED and applied_version != recipe.version:
+                plan = engine.plan_update(recipe, install, entry, store)
+            else:
+                plan = engine.plan_recipe(recipe, install, entry, cache)
             detail = status.get("detail", "")
             if kind == KIND_APPLIED and applied_version and applied_version != recipe.version:
                 detail = (

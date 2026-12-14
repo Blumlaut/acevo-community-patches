@@ -801,11 +801,19 @@ class RealExecutableTests(unittest.TestCase):
 
         path = pathlib.Path(__file__).resolve().parents[1] / "patches"
         found = recipemod.discover(path)
-        state = storemod.Store(self.install.directory).load().get("patches", {})
+        store = storemod.Store(self.install.directory)
+        state = store.load().get("patches", {})
         for recipe in found:
-            # A patch this tool already applied resolves through its recorded
-            # state; everything else must resolve against the bytes on disk.
-            plan = engine.plan_recipe(recipe, self.install, state.get(recipe.id))
+            entry = state.get(recipe.id)
+            if entry and entry.get("version") != recipe.version:
+                # An applied patch recorded from an older recipe version is
+                # checked against the reconstructed pre-patch content; that is
+                # also what an in-place update uses.
+                plan = engine.plan_update(recipe, self.install, entry, store)
+            else:
+                # A patch this tool already applied resolves through its recorded
+                # state; everything else must resolve against the bytes on disk.
+                plan = engine.plan_recipe(recipe, self.install, entry)
             # clean (unpatched) or patched (already applied, by us or another
             # tool) are both acceptable; unresolved or ambiguous are not.
             self.assertTrue(plan.ok, f"{recipe.id}: {plan.errors}")

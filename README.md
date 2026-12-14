@@ -47,10 +47,12 @@ Close the game before applying or reverting.
 | **Eifel free roam: no map border** | Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel, and the rule that sends you back is disabled. |
 | **Walk mode: lower mouse sensitivity** | While walking (F9), the mouse turns a quarter as fast by default; the sensitivity is adjustable. |
 | **Walk mode: left-click zoom** | While walking (F9), hold the left mouse button to zoom in. Only works while the game window is active. Walking and zoomed field of view are adjustable. |
-| **Walk mode: head-bob reduction** | Makes the camera bob while walking steadier. Adjustable from off to stronger than normal; default is half. |
+| **Walk mode: head-bob reduction** | Makes the camera bob while walking steadier and lets you scale the idle sway while standing still. Adjustable from off to stronger than normal; head-bob defaults to half. |
+| **Walk mode: walk speed** | While walking (F9), walking and running speed are multiplied. Adjustable from 0.5× to 4×; default is 2×, and 1× is normal speed. |
 | **Free roam map: driver numbers in the player list** | The Players tab of the free-roam map shows each driver's car number next to their name. |
 | **Free roam map: zoom out further** | The free-roam map can zoom out twice as far, so more of the map fits on screen. |
 | **Mute force feedback in walk mode and free camera** | While walking (F9) or using the free camera, the steering wheel stops receiving force feedback. |
+| **Mute force feedback when the game window is not focused** | While another window is active (alt-tab or another monitor), the steering wheel stops receiving force feedback until the game is focused again. |
 
 ## If something goes wrong
 
