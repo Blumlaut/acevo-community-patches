@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "freeroam-player-list-kick",
   "name": "Free roam map: kick button in the player list",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "authors": [
     "Blumlaut"
   ],
