@@ -16,10 +16,22 @@ from .window import MainWindow
 
 
 def default_patch_dir() -> pathlib.Path:
-    source_root = pathlib.Path(__file__).resolve().parents[2]
-    candidate = source_root / "patches"
-    if candidate.is_dir():
-        return candidate
+    """Where the patch library lives, for a source checkout or a frozen build."""
+    import sys
+
+    if getattr(sys, "frozen", False):
+        for base in (
+            pathlib.Path(getattr(sys, "_MEIPASS", "")) if getattr(sys, "_MEIPASS", "") else None,
+            pathlib.Path(sys.executable).resolve().parent,
+            pathlib.Path(sys.executable).resolve().parent / "_internal",
+        ):
+            if base is not None and (base / "patches").is_dir():
+                return base / "patches"
+    else:
+        source_root = pathlib.Path(__file__).resolve().parents[2]
+        candidate = source_root / "patches"
+        if candidate.is_dir():
+            return candidate
     from ..store import data_root
 
     return data_root() / "patches"

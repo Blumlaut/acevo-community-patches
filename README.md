@@ -1,71 +1,85 @@
 # AC Evo Community Patches
 
-Small, reversible patches for **Assetto Corsa EVO**. Browse a list, pick what you want,
-apply it, and undo it whenever you like.
+Small tweaks for **Assetto Corsa EVO** — with a switch to turn them off again.
 
-> **Status: v0.3.0.** Desktop app and command line both work. One patch is available so
-> far: [no map border in Eifel free roam](#patches).
+![The app](docs/images/app-light.png)
 
-## Running it
+## What is this?
 
-Desktop app:
+A handful of community-made tweaks for Assetto Corsa EVO in one small app. You pick the
+ones you want, press a button, and they are on. Change your mind, press another button,
+and everything is back to normal.
 
-```bash
-python -m acpatches.gui
-```
+Nothing is permanent: the app keeps a copy of every original file it touches, and puts
+them back exactly as they were.
 
-Command line:
+## Download and run
 
-```bash
-acpatches list --check      # what is available, and what is already applied
-acpatches apply eifel-free-roam-boundary
-acpatches revert --all
-acpatches game              # which game version was found
-```
+1. Download the latest release:
+   **[ACEVO-Community-Patches.zip](https://github.com/Blumlaut/acevo-community-patches/releases/latest)**
+2. Unzip it anywhere you like — for example your Desktop. (Don't put it in the game
+   folder.)
+3. Open **`ACEVO-Community-Patches.exe`**.
+4. If Windows asks whether to allow the app to make changes, choose **Yes**. It needs
+   that permission to write into the game folder, and only when you apply something.
 
-`pip install -e ".[gui]"` installs the app and an `acpatches` command.
+There is nothing else to install. The game folder is found automatically through Steam;
+if it isn't, the app will let you point at it once and remembers it.
 
-Applying patches writes into the game folder, so Windows asks for administrator rights.
-Close the game first.
+## Using it
 
-## Patches
+1. **Tick** the patches you want on the left.
+2. Look at the panel on the right — it tells you exactly what the patch changes.
+3. Press **Apply checked** and confirm.
+4. To undo, tick the patch again and press **Revert checked**.
 
-| Patch | What it changes |
+Close the game before applying or reverting, otherwise Steam and Windows keep the files
+locked.
+
+<details>
+<summary>Dark theme, if you prefer</summary>
+
+![The app in dark mode](docs/images/app-dark.png)
+
+</details>
+
+## The patches
+
+| Patch | What it does |
 | --- | --- |
-| **Eifel free roam: no map border** | Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel and the out-of-bounds rule no longer sends you back. |
+| **Eifel free roam: no map border** | Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel, and the rule that sends you back is disabled. |
 
-Every patch lists the game version it was made for. If the game has moved on, the patch
-is shown as **Different game version** and cannot be applied by accident.
+Each patch says which game version it was made for. If your game has updated, the patch
+is shown as **Different game version** and won't apply — better than half-applying
+something that no longer fits.
 
-## Undo
+## If something goes wrong
 
-Use **Revert**. Your original files are kept automatically, and the app verifies each
-restore.
+- **The patch says "Different game version"** — the game updated. Wait for the patch to
+  be updated, or use the version of the game it was made for.
+- **Something looks broken in game** — press **Revert checked**. If the app can't undo
+  the change because another tool modified the file, it will say so instead of guessing.
+- **Still broken?** In Steam: right-click Assetto Corsa EVO → **Properties** →
+  **Installed Files** → **Verify integrity of game files**. That restores everything
+  from scratch.
+- **The app reports an error** — the message tells you where the details were written
+  (`%LOCALAPPDATA%\ACEVO-Community-Patches\gui.log`). Attach that file when reporting.
 
-If a patch was applied by another tool, this app cannot undo it — it will tell you
-instead of guessing. Steam can always restore the game:
-**Properties → Installed Files → Verify integrity of game files**.
+Your backups and the record of what was applied live in
+`%LOCALAPPDATA%\ACEVO-Community-Patches`.
 
-## Adding a patch
+## A note on trust
 
-A patch is a small folder describing what to change, e.g.
-`patches/my-patch/recipe.json`. Nothing in it is code; it says which file to look in,
-what to find, and what to write instead.
+A patch is a small text file you can read before applying. Nothing in a patch is
+executable code, and this app never downloads or runs anything by itself — it applies
+the patch folders that are in its `patches` directory.
 
-```bash
-acpatches pkg list --filter eifel                      # look inside the content package
-acpatches pkg extract "some\\file.mesh" --out file.bin  # look at one file
-acpatches validate patches/my-patch                    # check the recipe
-acpatches plan my-patch                                # does it match this game version?
-```
+## Writing your own patches
 
-Field reference: [docs/RECIPES.md](docs/RECIPES.md).
+Start here: **[docs/AUTHORING.md](docs/AUTHORING.md)** — a step-by-step guide to making
+and testing a patch. Field-by-field reference: **[docs/RECIPES.md](docs/RECIPES.md)**.
+Working on the app itself: **[docs/DEVELOPING.md](docs/DEVELOPING.md)**.
 
-## Notes
+## License
 
-- Windows only, because the game is.
-- Patches can stop matching after a game update. The app says so rather than applying
-  something it does not recognise.
-- Everything is open and reviewable: a patch is a text file you can read before applying.
-
-MIT licensed.
+MIT.

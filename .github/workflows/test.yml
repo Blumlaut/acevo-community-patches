@@ -18,10 +18,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install
-        run: python -m pip install -e .
+        run: python -m pip install -e ".[gui]"
       - name: Tests
         run: python -m unittest discover -s tests -v
-      - name: CLI smoke test
-        run: |
-          acpatches list
-          acpatches validate --strict
+      - name: Recipes validate
+        run: python -m acpatches.cli validate --strict
+      - name: App starts headless
+        run: python -m acpatches.gui --self-test
