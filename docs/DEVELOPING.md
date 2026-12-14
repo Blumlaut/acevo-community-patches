@@ -40,7 +40,7 @@ Design rules worth keeping:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests      # 81 tests, ~18 s
+python -m unittest discover -s tests      # 92 tests, ~17 s
 ```
 
 - `test_core.py` — resolution, ambiguity, guards, conflicts, apply/revert, drift, builds

@@ -134,6 +134,8 @@ def _change_summary(change) -> str:
         return "small change to this file"
     if change.kind == "payload":
         return "replaced with a smaller stand-in"
+    if change.kind == "loose":
+        return "adds a loose file for the game to load"
     return "replaced"
 
 
@@ -156,7 +158,7 @@ def describe_plan(plan, recipe: Recipe) -> list[dict]:
             "state": getattr(hit, "state", "unknown"),
             "detail": getattr(hit, "detail", ""),
         }
-        if change.kind == "file":
+        if change.kind in ("file", "loose"):
             entry["replace"] = change.replace
         rows.append(entry)
     return rows

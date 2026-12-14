@@ -15,7 +15,7 @@ import struct
 from dataclasses import dataclass, field
 
 SCHEMA = 1
-KINDS = ("bytes", "file", "payload")
+KINDS = ("bytes", "file", "payload", "loose")
 PREVIEW_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 
 
@@ -494,6 +494,25 @@ def _change(
             replace=replace,
             pad=pad,
             sha256_before=sha.lower() if sha else None,
+        )
+
+    if kind == "loose":
+        target = raw.get("target")
+        replace = raw.get("replace")
+        if not isinstance(target, str) or not target:
+            raise RecipeError(f"{where}.target: expected a path inside the game folder")
+        if not isinstance(replace, str) or not replace:
+            raise RecipeError(f"{where}.replace: expected a path inside the recipe")
+        source = (directory / replace).resolve()
+        if not source.is_file():
+            raise RecipeError(f"{where}.replace: {replace!r} does not exist in the recipe")
+        if directory.resolve() not in source.parents:
+            raise RecipeError(f"{where}.replace: path escapes the recipe directory")
+        return Change(
+            kind="loose",
+            file=target,
+            target=target,
+            replace=replace,
         )
 
     # kind == "file"

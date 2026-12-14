@@ -212,6 +212,9 @@ Before sharing a patch:
 - [ ] The description says what the patch does **and what it does not do**.
 - [ ] A preview image is included if it helps explain the patch (`preview.png` beside
       `recipe.json`, or `preview` in the recipe).
+- [ ] If the patch adds loose files, it declares the required priority patch in
+      `requires`, and any patch that edits someone else's loose file declares that
+      patch in `requires` too.
 
 ## When things refuse
 

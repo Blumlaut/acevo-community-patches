@@ -826,6 +826,248 @@ class ArbitraryFileTests(Base):
         self.assertIn("not found", plan.errors[0])
 
 
+class LoosePatchTests(Base):
+    def make_loose(
+        self,
+        rid: str,
+        target: str,
+        content: bytes,
+        *,
+        version: str = "1.0.0",
+        requires: list[str] | None = None,
+        replace: str = "files/payload.bin",
+    ):
+        folder = self.lib / rid
+        folder.mkdir(parents=True, exist_ok=True)
+        source = folder / replace
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(content)
+        raw = {
+            "schema": 1,
+            "id": rid,
+            "name": rid,
+            "version": version,
+            "changes": [
+                {
+                    "kind": "loose",
+                    "target": target,
+                    "replace": replace,
+                }
+            ],
+        }
+        if requires:
+            raw["requires"] = requires
+        (folder / "recipe.json").write_text(json.dumps(raw), encoding="utf-8")
+        return recipemod.load_recipe(folder / "recipe.json")
+
+    def test_recipe_validates_loose_source(self):
+        folder = self.lib / "bad"
+        folder.mkdir()
+        raw = {
+            "schema": 1,
+            "id": "bad",
+            "name": "bad",
+            "version": "1.0.0",
+            "changes": [
+                {"kind": "loose", "target": "uiresources/x.txt", "replace": "missing.txt"}
+            ],
+        }
+        path = folder / "recipe.json"
+        path.write_text(json.dumps(raw))
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.load_recipe(path)
+        raw["changes"][0]["replace"] = "../escape.txt"
+        (self.lib / "escape.txt").write_bytes(b"x")
+        path.write_text(json.dumps(raw))
+        with self.assertRaises(recipemod.RecipeError):
+            recipemod.load_recipe(path)
+
+    def test_loose_apply_and_revert_round_trip(self):
+        recipe = self.make_loose("loose", "uiresources/override.txt", b"hello")
+        plan = self.plan(recipe)
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.hits[0].state, engine.CLEAN)
+        dry = engine.apply_plans(
+            engine.plan_set([recipe], self.install, self.store.load()),
+            self.store,
+            dry_run=True,
+        )
+        self.assertEqual(dry[0]["status"], "would apply")
+        self.assertFalse((self.game / "uiresources" / "override.txt").exists())
+
+        result = self.apply(recipe)
+        self.assertEqual(result[0]["status"], "applied")
+        loose = self.game / "uiresources" / "override.txt"
+        self.assertEqual(loose.read_bytes(), b"hello")
+        self.assertEqual(engine.status(self.store)[0]["status"], "applied")
+        entry = self.store.load()["patches"]["loose"]["files"][0]
+        self.assertEqual(entry["kind"], "loose")
+
+        self.assertEqual(engine.revert_patch(self.store, "loose")["status"], "reverted")
+        self.assertFalse(loose.exists())
+        self.assertFalse((self.game / "uiresources").exists())
+
+    def test_existing_different_loose_file_is_refused(self):
+        target = self.game / "uiresources" / "override.txt"
+        target.parent.mkdir()
+        target.write_bytes(b"someone else's file")
+        recipe = self.make_loose("loose", "uiresources/override.txt", b"hello")
+        plan = self.plan(recipe)
+        self.assertFalse(plan.ok)
+        self.assertEqual(plan.hits[0].state, engine.NOT_FOUND)
+        self.assertIn("already exists", " ".join(plan.errors))
+        self.assertEqual(target.read_bytes(), b"someone else's file")
+
+    def test_changed_loose_file_refuses_revert_until_forced(self):
+        recipe = self.make_loose("loose", "override.txt", b"hello")
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        target = self.game / "override.txt"
+        target.write_bytes(b"changed")
+        refused = engine.revert_patch(self.store, "loose")
+        self.assertEqual(refused["status"], "refused")
+        self.assertTrue(target.exists())
+        forced = engine.revert_patch(self.store, "loose", force=True)
+        self.assertEqual(forced["status"], "reverted")
+        self.assertFalse(target.exists())
+
+    def test_missing_loose_file_still_clears_state(self):
+        recipe = self.make_loose("loose", "override.txt", b"hello")
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        (self.game / "override.txt").unlink()
+        self.assertEqual(engine.revert_patch(self.store, "loose")["status"], "reverted")
+        self.assertNotIn("loose", self.store.load()["patches"])
+
+    def test_loose_patch_requires_dependency(self):
+        recipe = self.make_loose(
+            "loose", "override.txt", b"hello", requires=["prefer-loose-overrides"]
+        )
+        plans = engine.plan_set([recipe], self.install, self.store.load())
+        self.assertFalse(plans[0].ok)
+        self.assertIn("requires patch", plans[0].errors[0])
+
+    def test_update_loose_patch_replaces_content_and_reverts(self):
+        first = self.make_loose("loose", "uiresources/override.txt", b"one", version="1.0.0")
+        self.assertEqual(self.apply(first)[0]["status"], "applied")
+        second = self.make_loose("loose", "uiresources/override.txt", b"two", version="1.1.0")
+        result = engine.update_patch(self.store, second, install=self.install)
+        self.assertEqual(result["status"], "updated")
+        self.assertEqual((self.game / "uiresources" / "override.txt").read_bytes(), b"two")
+        self.assertEqual(self.store.load()["patches"]["loose"]["version"], "1.1.0")
+        self.assertEqual(engine.revert_patch(self.store, "loose")["status"], "reverted")
+        self.assertFalse((self.game / "uiresources" / "override.txt").exists())
+
+    def make_byte_edit(self, rid, target, anchor, expect, patch, requires):
+        folder = self.lib / rid
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": rid,
+                    "name": rid,
+                    "version": "1.0.0",
+                    "requires": requires,
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "file": target,
+                            "anchors": [anchor],
+                            "expect": expect,
+                            "patch": patch,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return recipemod.load_recipe(folder / "recipe.json")
+
+    def make_file_replace(self, rid, target, content, requires):
+        folder = self.lib / rid
+        files = folder / "files"
+        files.mkdir(parents=True, exist_ok=True)
+        (files / "new.bin").write_bytes(content)
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": rid,
+                    "name": rid,
+                    "version": "1.0.0",
+                    "requires": requires,
+                    "changes": [
+                        {"kind": "file", "target": target, "replace": "files/new.bin"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return recipemod.load_recipe(folder / "recipe.json")
+
+    def test_dependent_patch_can_edit_loose_file(self):
+        base = self.make_loose(
+            "base", "uiresources/test.txt", b"ALPHA BETA GAMMA"
+        )
+        edit = self.make_byte_edit(
+            "edit",
+            "uiresources/test.txt",
+            "42 45 54 41",
+            "42 45 54 41",
+            "42 4F 54 41",
+            ["base"],
+        )
+        plans = engine.plan_set([edit, base], self.install, self.store.load())
+        self.assertEqual([plan.recipe.id for plan in plans], ["base", "edit"])
+        self.assertTrue(all(plan.ok for plan in plans), [plan.errors for plan in plans])
+        results = engine.apply_plans(plans, self.store)
+        self.assertEqual({r["id"]: r["status"] for r in results}, {"base": "applied", "edit": "applied"})
+        target = self.game / "uiresources" / "test.txt"
+        self.assertEqual(target.read_bytes(), b"ALPHA BOTA GAMMA")
+        self.assertEqual(engine.revert_patch(self.store, "edit")["status"], "reverted")
+        self.assertEqual(target.read_bytes(), b"ALPHA BETA GAMMA")
+        self.assertEqual(engine.revert_patch(self.store, "base")["status"], "reverted")
+        self.assertFalse(target.exists())
+
+    def test_dependent_patch_can_replace_loose_file(self):
+        base = self.make_loose("base", "uiresources/test.txt", b"old")
+        replace = self.make_file_replace(
+            "replace", "uiresources/test.txt", b"new content", ["base"]
+        )
+        plans = engine.plan_set([replace, base], self.install, self.store.load())
+        self.assertTrue(all(plan.ok for plan in plans), [plan.errors for plan in plans])
+        engine.apply_plans(plans, self.store)
+        target = self.game / "uiresources" / "test.txt"
+        self.assertEqual(target.read_bytes(), b"new content")
+        self.assertEqual(engine.revert_patch(self.store, "replace")["status"], "reverted")
+        self.assertEqual(target.read_bytes(), b"old")
+        self.assertEqual(engine.revert_patch(self.store, "base")["status"], "reverted")
+        self.assertFalse(target.exists())
+
+    def test_modifying_loose_file_without_dependency_refused(self):
+        base = self.make_loose("base", "uiresources/test.txt", b"ALPHA BETA")
+        edit = self.make_byte_edit(
+            "edit",
+            "uiresources/test.txt",
+            "42 45 54 41",
+            "42 45 54 41",
+            "42 4F 54 41",
+            [],
+        )
+        plans = engine.plan_set([base, edit], self.install, self.store.load())
+        edit_plan = next(plan for plan in plans if plan.recipe.id == "edit")
+        self.assertFalse(edit_plan.ok)
+        self.assertIn("add a dependency", " ".join(edit_plan.errors))
+
+    def test_two_patches_writing_same_loose_file_refused(self):
+        first = self.make_loose("a", "uiresources/same.txt", b"a")
+        second = self.make_loose("b", "uiresources/same.txt", b"b")
+        plans = engine.plan_set([first, second], self.install, self.store.load())
+        self.assertFalse(any(plan.ok for plan in plans))
+        self.assertTrue(
+            any("both write the loose file" in error for plan in plans for error in plan.errors)
+        )
+
+
 class RealExecutableTests(unittest.TestCase):
     """Read-only checks against the real game, when it is installed."""
 

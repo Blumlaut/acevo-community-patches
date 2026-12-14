@@ -247,8 +247,14 @@ def _locate_bytes(
     return None, AMBIGUOUS, f"ambiguous: {len(clean)} clean / {len(patched)} patched matches"
 
 
-def _load_target(path: pathlib.Path, cache: dict | None):
+def _load_target(
+    path: pathlib.Path,
+    cache: dict | None,
+    overlay: dict[pathlib.Path, bytes] | None = None,
+):
     """Read a target file once per scan, with its PE image if it is one."""
+    if overlay is not None and path in overlay:
+        return overlay[path], None
     if cache is not None and path in cache:
         return cache[path]
     data = _read(path)
@@ -269,6 +275,7 @@ def plan_recipe(
     install: Install,
     state_entry: dict | None = None,
     cache: dict | None = None,
+    overlay: dict[pathlib.Path, bytes] | None = None,
 ) -> Plan:
     plan = Plan(recipe, install)
 
@@ -360,12 +367,49 @@ def plan_recipe(
         except Exception as exc:
             plan.errors.append(f"{relative}: {exc}")
             continue
-        if not path.is_file():
+        if change.kind == "loose":
+            try:
+                replacement = (recipe.directory / (change.replace or "")).resolve().read_bytes()
+            except OSError as exc:
+                plan.errors.append(f"{relative}: cannot read replacement ({exc})")
+                continue
+            current = overlay[path] if overlay is not None and path in overlay else None
+            if current is not None:
+                if _sha(current) == _sha(replacement):
+                    plan.hits.append(Hit(index, change, path, None, PATCHED))
+                else:
+                    plan.errors.append(
+                        f"{relative}: a loose file is already provided by another patch"
+                    )
+                    plan.hits.append(
+                        Hit(
+                            index,
+                            change,
+                            path,
+                            None,
+                            NOT_FOUND,
+                            "a loose file is already provided by another patch",
+                        )
+                    )
+            elif path.exists():
+                if not path.is_file():
+                    state, detail = NOT_FOUND, "target path is not a file"
+                    plan.errors.append(f"{relative}: {detail}")
+                elif _sha(path.read_bytes()) == _sha(replacement):
+                    state, detail = PATCHED, ""
+                else:
+                    state, detail = NOT_FOUND, "a file already exists there with different content"
+                    plan.errors.append(f"{relative}: {detail}")
+                plan.hits.append(Hit(index, change, path, None, state, detail))
+            else:
+                plan.hits.append(Hit(index, change, path, None, CLEAN))
+            continue
+        if not path.is_file() and not (overlay is not None and path in overlay):
             plan.errors.append(f"{relative}: file not found in the game folder")
             continue
 
         if change.kind == "bytes":
-            data, image = _load_target(path, cache)
+            data, image = _load_target(path, cache, overlay)
             offset, state, detail = _locate_bytes(change, data, image)
             plan.hits.append(Hit(index, change, path, offset, state, detail))
             if state in (NOT_FOUND, AMBIGUOUS):
@@ -379,7 +423,9 @@ def plan_recipe(
         except OSError as exc:
             plan.errors.append(f"{relative}: cannot read replacement ({exc})")
             continue
-        current = _read(path)
+        current = (
+            overlay[path] if overlay is not None and path in overlay else _read(path)
+        )
         current_sha = _sha(current)
         target_sha = _sha(replacement)
         if current_sha == target_sha:
@@ -424,6 +470,11 @@ def _hits_from_state(plan: Plan, entry: dict) -> None:
                         continue
                     if file_entry.get("entry", "").replace("/", "\\").casefold() != (
                         change.file.replace("/", "\\").casefold()
+                    ):
+                        continue
+                elif change.kind == "loose":
+                    if pathlib.Path(file_entry.get("path", "")).as_posix().lower() != (
+                        pathlib.PurePath(relative).as_posix().lower()
                     ):
                         continue
                 elif not pathlib.Path(
@@ -510,22 +561,121 @@ def plan_set(
 ) -> list[Plan]:
     """Plan a selection and reject selections that cannot coexist."""
     known = (state or {}).get("patches", {})
-    plans = [
-        plan_recipe(r, install, known.get(r.id), cache) for r in recipes
-    ]
+    applied_ids = set(known)
+    recipe_by_id = {r.id: r for r in recipes}
+    selected_ids = set(recipe_by_id)
+
+    # Order selected recipes so dependencies are planned and applied first.
+    ordered: list[Recipe] = []
+    pending = list(recipes)
+    done: set[str] = set()
+    while pending:
+        picked = None
+        for recipe in pending:
+            if all(req not in selected_ids or req in done for req in recipe.requires):
+                picked = recipe
+                break
+        if picked is None:
+            ordered.extend(pending)  # cycle; errors are reported below
+            break
+        ordered.append(picked)
+        done.add(picked.id)
+        pending.remove(picked)
+
+    def depends_on(recipe_id: str, target_id: str, seen: set[str] | None = None) -> bool:
+        if recipe_id == target_id:
+            return True
+        seen = set() if seen is None else seen
+        if recipe_id in seen:
+            return False
+        seen.add(recipe_id)
+        recipe = recipe_by_id.get(recipe_id)
+        if recipe is None:
+            return False
+        return any(
+            req in recipe_by_id and depends_on(req, target_id, seen)
+            for req in recipe.requires
+        )
+
+    overlay: dict[pathlib.Path, bytes] = {}
+    plans: list[Plan] = []
+    for recipe in ordered:
+        state_entry = known.get(recipe.id)
+        plan = plan_recipe(
+            recipe, install, state_entry, cache, overlay=overlay if state_entry is None else None
+        )
+        plans.append(plan)
+        if plan.ok and state_entry is None:
+            for hit in plan.hits:
+                if hit.state != CLEAN:
+                    continue
+                change = hit.change
+                path = hit.path
+                try:
+                    if change.kind == "loose":
+                        overlay[path] = (
+                            recipe.directory / (change.replace or "")
+                        ).resolve().read_bytes()
+                    elif change.kind == "file" and path in overlay:
+                        overlay[path] = (
+                            recipe.directory / (change.replace or "")
+                        ).resolve().read_bytes()
+                    elif change.kind == "bytes" and path in overlay and hit.offset is not None:
+                        data = bytearray(overlay[path])
+                        end = hit.offset + len(change.patch)
+                        data[hit.offset:end] = change.patch
+                        overlay[path] = bytes(data)
+                except OSError:
+                    pass
+
     ids = [p.recipe.id for p in plans]
     by_id = {p.recipe.id: p for p in plans}
 
-    selected = set(ids)
-    applied_ids = set((state or {}).get("patches", {}))
-
     for plan in plans:
         for required in plan.recipe.requires:
-            if required not in selected and required not in applied_ids:
+            if required not in selected_ids and required not in applied_ids:
                 plan.errors.append(f"requires patch {required!r} (not selected or applied)")
         for blocked in plan.recipe.conflicts:
-            if blocked in selected:
+            if blocked in selected_ids:
                 plan.errors.append(f"conflicts with patch {blocked!r}")
+
+    loose_targets: dict[str, str] = {}
+    for plan in plans:
+        for hit in plan.hits:
+            if hit.change.kind != "loose" or hit.state == PATCHED:
+                continue
+            key = str(hit.path).casefold()
+            owner = loose_targets.get(key)
+            if owner is None:
+                loose_targets[key] = plan.recipe.id
+            elif owner != plan.recipe.id:
+                rel = hit.path.relative_to(install.directory)
+                for rid in (owner, plan.recipe.id):
+                    by_id[rid].errors.append(f"both write the loose file {rel}")
+
+    # A patch may modify a loose file another selected patch provides, but only
+    # when it declares a dependency on that patch so ordering is unambiguous.
+    loose_owners: dict[str, tuple[str, object]] = {}
+    for plan in plans:
+        for hit in plan.hits:
+            if hit.change.kind != "loose" or hit.state not in (CLEAN, PATCHED):
+                continue
+            if hit.state == CLEAN or plan.recipe.id in applied_ids:
+                loose_owners.setdefault(str(hit.path).casefold(), (plan.recipe.id, hit.path))
+    for plan in plans:
+        for hit in plan.hits:
+            if hit.change.kind == "loose" or hit.state == PATCHED:
+                continue
+            key = str(hit.path).casefold()
+            owner = loose_owners.get(key)
+            if not owner or owner[0] == plan.recipe.id or owner[0] in applied_ids:
+                continue
+            creator = owner[0]
+            if not depends_on(plan.recipe.id, creator):
+                by_id[plan.recipe.id].errors.append(
+                    f"modifies loose file {hit.path.relative_to(install.directory)} "
+                    f"from {creator!r}; add a dependency on {creator!r}"
+                )
 
     # overlapping byte ranges across the selection
     owners: dict[str, list[tuple[int, int, str]]] = {}
@@ -548,8 +698,37 @@ def plan_set(
                         f"overlaps patch {b_id if rid == a_id else a_id} at "
                         f"0x{a_start:x} in {pathlib.Path(path).name}"
                     )
-    return plans
 
+    # Whole-file replacements (and two loose creations) need a clear order:
+    # either a dependency exists, or the patches conflict.
+    touching: dict[str, dict[str, object]] = {}
+    for plan in plans:
+        for hit in plan.hits:
+            if hit.state != CLEAN:
+                continue
+            touching.setdefault(str(hit.path).casefold(), {})[plan.recipe.id] = hit
+    for key, entries in touching.items():
+        if len(entries) < 2:
+            continue
+        ids_here = sorted(entries)
+        for i, a_id in enumerate(ids_here):
+            for b_id in ids_here[i + 1:]:
+                a_hit = entries[a_id]
+                b_hit = entries[b_id]
+                kinds = {a_hit.change.kind, b_hit.change.kind}
+                if "file" not in kinds and "loose" not in kinds:
+                    continue
+                if depends_on(a_id, b_id) or depends_on(b_id, a_id):
+                    continue
+                rel = a_hit.path.relative_to(install.directory)
+                if "loose" in kinds:
+                    # The precise dependency error was added above.
+                    continue
+                for rid in (a_id, b_id):
+                    by_id[rid].errors.append(
+                        f"both change {rel} without a dependency between them"
+                    )
+    return plans
 
 def _container_key(container: str, entry_path: str) -> tuple[str, str]:
     return (
@@ -560,7 +739,12 @@ def _container_key(container: str, entry_path: str) -> tuple[str, str]:
 
 def _original_snapshots(
     store: Store, state_entry: dict
-) -> tuple[dict[pathlib.Path, bytes], dict[tuple[str, str], bytes], list[str]]:
+) -> tuple[
+    dict[pathlib.Path, bytes],
+    dict[tuple[str, str], bytes],
+    set[pathlib.Path],
+    list[str],
+]:
     """Reconstruct the pre-patch content of everything an applied patch owns.
 
     Used before updating an applied patch so the new recipe can be resolved
@@ -572,6 +756,7 @@ def _original_snapshots(
     container_work: dict[tuple[str, str], bytearray] = {}
     current_files: dict[pathlib.Path, bytes] = {}
     current_containers: dict[tuple[str, str], bytes] = {}
+    missing_files: set[pathlib.Path] = set()
     errors: list[str] = []
 
     for file_entry in state_entry.get("files", []):
@@ -662,13 +847,25 @@ def _original_snapshots(
                 errors.append(f"{file_entry.get('path')}: cannot read original ({exc})")
             continue
 
+        if kind == "loose":
+            path = pathlib.Path(store.game_dir) / file_entry.get("path", "")
+            try:
+                current = path.read_bytes()
+                if _sha(current) != file_entry.get("sha256_after"):
+                    errors.append(f"{file_entry.get('path')} was changed by something else")
+                    continue
+                missing_files.add(path)
+            except OSError as exc:
+                errors.append(f"{file_entry.get('path')}: cannot read original ({exc})")
+            continue
+
         errors.append(f"unknown applied-file record kind {kind!r}")
 
     for path, working in file_work.items():
         files[path] = bytes(working)
     for key, working in container_work.items():
         containers[key] = bytes(working)
-    return files, containers, errors
+    return files, containers, missing_files, errors
 
 
 def plan_update(
@@ -693,8 +890,8 @@ def plan_update(
                 f"{', '.join(compatibility)}; this is {install.label()}"
             )
 
-    original_files, original_containers, snapshot_errors = _original_snapshots(
-        store, state_entry
+    original_files, original_containers, original_missing, snapshot_errors = (
+        _original_snapshots(store, state_entry)
     )
     plan.errors.extend(snapshot_errors)
     if plan.errors:
@@ -759,6 +956,20 @@ def plan_update(
             path = install.path_of(relative)
         except Exception as exc:
             plan.errors.append(f"{relative}: {exc}")
+            continue
+        if change.kind == "loose":
+            try:
+                (recipe.directory / (change.replace or "")).resolve().read_bytes()
+            except OSError as exc:
+                plan.errors.append(f"{relative}: cannot read replacement ({exc})")
+                continue
+            if path in original_missing:
+                plan.hits.append(Hit(index, change, path, None, CLEAN))
+            elif path.exists():
+                plan.errors.append(f"{relative}: a file already exists in the game folder")
+                plan.hits.append(Hit(index, change, path, None, NOT_FOUND))
+            else:
+                plan.hits.append(Hit(index, change, path, None, CLEAN))
             continue
         try:
             data = original_files.get(path)
@@ -869,6 +1080,20 @@ def _require_mutation_allowed() -> None:
         )
 
 
+def _remove_empty_parents(path: pathlib.Path, root: pathlib.Path) -> None:
+    try:
+        root_resolved = root.resolve()
+        parent = path.parent.resolve()
+    except OSError:
+        return
+    while parent != root_resolved and root_resolved in parent.parents:
+        try:
+            parent.rmdir()
+        except OSError:
+            break
+        parent = parent.parent
+
+
 def apply_plans(
     plans: list[Plan], store: Store, *, dry_run: bool = False
 ) -> list[dict]:
@@ -904,7 +1129,9 @@ def apply_plans(
                     "id": plan.recipe.id,
                     "status": "would apply",
                     "detail": "; ".join(
-                        f"{h.path.name}@0x{h.offset:x}" for h in plan.hits if h.state == CLEAN
+                        f"{h.path.name}@0x{h.offset:x}" if h.offset is not None else h.path.name
+                        for h in plan.hits
+                        if h.state == CLEAN
                     ),
                 }
             )
@@ -979,8 +1206,23 @@ def apply_plans(
                 payloads[len(entry_files) - 1] = patched
                 continue
 
-            data = hit.path.read_bytes()
             relative = str(hit.path.relative_to(store.game_dir))
+            if change.kind == "loose":
+                source = (recipe.directory / (change.replace or "")).resolve()
+                replacement = source.read_bytes()
+                if hit.path.exists():
+                    raise PatchError(f"{relative}: already exists in the game folder")
+                entry_files.append(
+                    {
+                        "kind": "loose",
+                        "path": relative,
+                        "sha256_after": _sha(replacement),
+                    }
+                )
+                payloads[len(entry_files) - 1] = replacement
+                continue
+
+            data = hit.path.read_bytes()
 
             if change.kind == "bytes":
                 offset = hit.offset
@@ -1041,6 +1283,12 @@ def apply_plans(
                     _write_container(
                         store.game_dir, entry["path"], entry["entry"], payloads[position]
                     )
+                elif entry["kind"] == "loose":
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with open(path, "xb") as handle:
+                        handle.write(payloads[position])
+                        handle.flush()
+                        os_fsync(handle)
                 else:
                     with open(path, "wb") as handle:
                         handle.write(payloads[position])
@@ -1161,6 +1409,12 @@ def _rollback(store: Store, state: dict, patch_id: str) -> None:
                 _write_container(
                     store.game_dir, file_entry["path"], file_entry["entry"], bytes(edited)
                 )
+            elif file_entry["kind"] == "loose":
+                if path.is_file() and _sha(path.read_bytes()) == file_entry.get(
+                    "sha256_after"
+                ):
+                    path.unlink()
+                    _remove_empty_parents(path, pathlib.Path(store.game_dir))
             else:
                 payload = store.read_backup(file_entry["backup"])
                 with open(path, "wb") as f:
@@ -1189,9 +1443,23 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
     payloads: list[tuple[pathlib.Path, bytes]] = []
     bytes_targets: dict[pathlib.Path, bytes] = {}
     container_writes: list[tuple[str, str, bytes]] = []
+    loose_deletes: list[pathlib.Path] = []
 
     for file_entry in entry.get("files", []):
         path = pathlib.Path(store.game_dir) / file_entry["path"]
+        if file_entry["kind"] == "loose":
+            if path.is_file():
+                if (
+                    _sha(path.read_bytes()) != file_entry.get("sha256_after")
+                    and not force
+                ):
+                    drift.append(f"{file_entry['path']} was changed by something else")
+                    continue
+                loose_deletes.append(path)
+            elif path.exists():
+                drift.append(f"{file_entry['path']} is not a file")
+            continue
+
         if file_entry["kind"] == "payload":
             try:
                 payload, _ = _read_container(
@@ -1292,6 +1560,12 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
             os_fsync(f)
     for container, entry_path, data in container_writes:
         _write_container(store.game_dir, container, entry_path, data)
+    for path in loose_deletes:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        _remove_empty_parents(path, pathlib.Path(store.game_dir))
 
     state["patches"].pop(patch_id, None)
     store.save(state)

@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "id": "prefer-loose-overrides",
+  "name": "Core: Loose file support",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Lets patches put extra files in the game folder and have the game load them instead of the copy inside its content archive. Patches that add loose files need this patch first.",
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "C5 F9 EF C0 33 C0 C5 F8 11 44 24 58 48 89 44 24 68 4D 8B 97 48 07 00 00 4D 8B 87 40 07 00 00 49 8B CA 49 2B C8 48 C1 F9 05"
+      ],
+      "write_at": 17,
+      "expect": "4D 8B 97 48 07 00 00",
+      "patch": "E9 19 01 00 00 90 90"
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "EB AB CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 8B 01 C3"
+      ],
+      "write_at": 2,
+      "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+      "patch": "49 8B 9F 10 07 00 00 4D 8B B7 18 07 00 00 4C 39 F3 74 31 49 89 E8 48 8B D3 48 8D 4C 24 50 E8 85 C3 6E FD 48 8D 4C 24 50 E8 92 D2 66 FD 84 C0 75 26 48 8D 4C 24 50 E8 41 30 65 FD 48 83 C3 20 4C 39 F3 75 CF 4D 8B 97 48 07 00 00 4D 8B 87 40 07 00 00 E9 99 FE FF FF E9 74 FF FF FF"
+    }
+  ]
+}

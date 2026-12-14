@@ -44,6 +44,7 @@ Close the game before applying or reverting.
 
 | Patch | What it does |
 | --- | --- |
+| **Core: Loose file support** | Lets patches add extra files to the game folder and have the game load them ahead of its content archive. Patches that add loose files need this first. |
 | **Eifel free roam: no map border** | Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel, and the rule that sends you back is disabled. |
 | **Walk mode: lower mouse sensitivity** | While walking (F9), the mouse turns a quarter as fast by default; the sensitivity is adjustable. |
 | **Walk mode: FOV & zoom** | Adjustable walking and zoomed field of view; while walking (F9), hold the left mouse button to zoom in. Only works while the game window is active. |

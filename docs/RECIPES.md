@@ -135,7 +135,7 @@ acpatches apply walk-left-click-zoom --set walk-left-click-zoom.zoomed_fov=25
 
 ## `changes[]`
 
-Each change is exactly one of two kinds.
+Each change is one of the kinds below.
 
 ### `kind: "bytes"`
 
@@ -237,6 +237,32 @@ it exactly.
 Use this when a change is too large or too structural for a byte edit — replacing a
 mesh, for example. Prefer `kind: "bytes"` when a small edit will do; it keeps the
 backup tiny.
+
+### `kind: "loose"`
+
+Adds a file to the game folder (creating parent directories) without changing the
+content archive. It is intended for files that a priority enabler loads before the
+archive, so a loose patch normally declares a dependency on that enabler.
+
+| field | required | meaning |
+| --- | --- | --- |
+| `target` | yes | path inside the game folder |
+| `replace` | yes | file inside the recipe folder whose bytes become the new file |
+
+The target must not already exist with different content. Revert verifies the file is
+still the one the patch wrote, then deletes it and any empty directories it created.
+
+Loose files can be built on:
+
+```json
+"requires": ["base-loose-patch"]
+```
+
+A patch with `requires` on the patch that adds a loose file can edit that file with a
+`bytes` or `file` change; both can be selected and applied together because the
+dependency order is resolved first. Two patches creating the same loose file are a
+conflict, overlapping byte edits are a conflict, and two patches changing the same file
+without a dependency between them are refused.
 
 ## Passing `expect`/`patch` sizes
 
