@@ -20,6 +20,7 @@ for the app.
 | `acpatches/recipe.py` | recipe schema, validation, discovery |
 | `acpatches/engine.py` | resolve, plan, apply, verify, revert, status |
 | `acpatches/store.py` | per-install state file and backups |
+| `acpatches/presets.py` | named saved setups (checked patches + options) |
 | `acpatches/target.py` | Steam library detection, build identity, admin/running checks |
 | `acpatches/cli.py` | command line |
 | `acpatches/gui/` | scanner (Qt-free), table model, window, theme, elevation |
@@ -39,14 +40,15 @@ Design rules worth keeping:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests      # 51 tests, ~9 s
+python -m unittest discover -s tests      # 68 tests, ~13 s
 ```
 
 - `test_core.py` — resolution, ambiguity, guards, conflicts, apply/revert, drift, builds
 - `test_kspkg.py` — package read/write against synthetic packages; payload replacement;
   whole-file hash equality after revert; read-only checks against the real package
-- `test_gui_smoke.py` — window builds, scans, checkboxes toggle via real mouse clicks
-  (skipped when PySide6 is absent)
+- `test_presets.py` — preset file save/load/delete and rejection of malformed data
+- `test_gui_smoke.py` — window builds, scans, checkboxes toggle via real mouse clicks,
+  options/presets round-trip, apply-all/revert-all selection (skipped when PySide6 is absent)
 
 Game-dependent tests skip automatically when the game is not installed, so CI passes
 anywhere.
