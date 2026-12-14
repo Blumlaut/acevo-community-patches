@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "walk-lower-mouse-sensitivity",
+  "name": "Walk mode: lower mouse sensitivity",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Lowers mouse sensitivity while walking (F9) to a quarter of the default. Turning with the keyboard or a gamepad in walk mode is slowed by the same amount.",
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".data",
+      "anchors": [
+        "00 00 48 42 00 00 C0 3F 00 00 80 40 00 00 00 41 00 00 00 41 00 00 00 40"
+      ],
+      "write_at": 20,
+      "expect": "00 00 00 40",
+      "patch": "00 00 00 3F",
+      "guards": [
+        "00 00 AA 42 01 01 01 01"
+      ],
+      "guard_window": 64
+    }
+  ]
+}

@@ -3,7 +3,8 @@
 Layout, as established by two independent reconstructions of
 `ResourceManager::ParseKsPkgPackedContent`:
 
-  * the last 0x2000000 bytes of the file are the file table;
+  * the file ends with the file table (64 MB in 0.9/0.10; older builds used
+    32 MB). Its size is detected from the contents rather than assumed;
   * the table is XOR-obfuscated with an 8-byte key, which the engine keeps at
     ResourceManager+0x758 and which can also be recovered from the table itself
     because its tail is zero-padded;
@@ -28,7 +29,11 @@ from __future__ import annotations
 import os
 import struct
 
-TABLE_SIZE = 0x2000000
+# Table sizes seen in the wild, largest first. 0.10.x uses 64 MB; the 32 MB
+# layout is still accepted so older packages and the synthetic test packages
+# keep working. The right one is picked by validating the first entries.
+TABLE_SIZES = (0x10000000, 0x8000000, 0x4000000, 0x2000000)
+TABLE_SIZE = 0x4000000
 ENTRY_SIZE = 0x100
 PATH_SIZE = 0xE0
 FLAG_DIRECTORY = 1 << 0
@@ -167,15 +172,16 @@ class KsPkg:
         self._write_handle = None
         try:
             self._file_size = os.fstat(self._handle.fileno()).st_size
-            if self._file_size <= TABLE_SIZE:
+            if self._file_size <= min(TABLE_SIZES):
                 raise KsPkgError(f"{self.path} is too small to be a package")
-            self._handle.seek(-TABLE_SIZE, os.SEEK_END)
-            ciphertext = self._handle.read(TABLE_SIZE)
-            self.key = ciphertext[-8:]
-            table = xor_bytes(ciphertext, self.key)
+            self._handle.seek(-8, os.SEEK_END)
+            # the table is zero-padded at its tail, so the ciphertext there is
+            # the key itself
+            self.key = self._handle.read(8)
+            self._table_size, table = self._read_table()
             self.entries: list[Entry] = []
             self.by_path: dict[str, Entry] = {}
-            for index in range(TABLE_SIZE // ENTRY_SIZE):
+            for index in range(self._table_size // ENTRY_SIZE):
                 offset = index * ENTRY_SIZE
                 entry = Entry(table[offset : offset + ENTRY_SIZE], index, offset)
                 if entry.path_hash == 0:
@@ -187,6 +193,54 @@ class KsPkg:
         except BaseException:
             self._handle.close()
             raise
+
+    # -- table reading ---------------------------------------------------
+    def _looks_like_table_start(self, sample: bytes, table_size: int) -> bool:
+        """Do the first entries look real? Used to pick the table size."""
+        if len(sample) < ENTRY_SIZE * 4:
+            return False
+        previous = 0
+        usable = 0
+        for index in range(len(sample) // ENTRY_SIZE):
+            entry = Entry(
+                sample[index * ENTRY_SIZE : (index + 1) * ENTRY_SIZE],
+                index,
+                index * ENTRY_SIZE,
+            )
+            if entry.path_hash == 0:
+                break
+            if entry.path_hash <= previous:
+                return False
+            previous = entry.path_hash
+            if entry.size < 0 or entry.offset < 0:
+                return False
+            if entry.offset + entry.size > self._file_size - table_size:
+                return False
+            path_length = struct.unpack_from("<h", entry.raw, 0xE6)[0]
+            if not 0 < path_length <= PATH_SIZE:
+                return False
+            raw_path = entry.raw[:path_length]
+            if b"\0" in raw_path:
+                return False
+            if any(byte < 0x20 or byte > 0x7E for byte in raw_path):
+                return False
+            usable += 1
+        return usable >= 1
+
+    def _read_table(self):
+        # Try the known sizes from largest to smallest: a table starts with its
+        # smallest hash, so the right start is the earliest valid one.
+        for table_size in TABLE_SIZES:
+            if self._file_size <= table_size:
+                continue
+            self._handle.seek(-table_size, os.SEEK_END)
+            sample = xor_bytes(self._handle.read(ENTRY_SIZE * 8), self.key)
+            if not self._looks_like_table_start(sample, table_size):
+                continue
+            self._handle.seek(-table_size, os.SEEK_END)
+            ciphertext = self._handle.read(table_size)
+            return table_size, xor_bytes(ciphertext, self.key)
+        raise KsPkgError(f"{self.path}: no file table recognised")
 
     # -- lifecycle -------------------------------------------------------
     def close(self) -> None:
@@ -216,7 +270,7 @@ class KsPkg:
             return b""
         if entry.offset < 0 or entry.size < 0:
             raise KsPkgError(f"{entry.path!r} has an invalid offset or size")
-        if entry.offset + entry.size > self._file_size - TABLE_SIZE:
+        if entry.offset + entry.size > self._file_size - self._table_size:
             raise KsPkgError(
                 f"{entry.path!r} claims to extend past the payload area"
             )

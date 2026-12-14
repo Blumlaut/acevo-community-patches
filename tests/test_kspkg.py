@@ -2,8 +2,10 @@
 
 The real `content.kspkg` is 105 GB, so writes are never exercised against it;
 instead a package is synthesised with the same layout (payload area, then the
-XOR-ciphered 0x2000000-byte table, terminated by a zero path hash) and the
-round trip is checked at byte level, including the whole-file digest.
+XOR-ciphered table, terminated by a zero path hash) and the round trip is
+checked at byte level, including the whole-file digest. Most tests use a 32 MB
+table to stay quick; one builds the 64 MB table the current game ships, to
+check the size is detected rather than assumed.
 """
 
 from __future__ import annotations
@@ -21,9 +23,16 @@ from test_core import FakeInstall
 
 KEY = bytes.fromhex("c1 35 11 7d a9 21 97 5f 9f")
 TEST_KEY = bytes.fromhex("c135117da921979f")
+TEST_TABLE_SIZE = 0x2000000
+CURRENT_TABLE_SIZE = 0x4000000
 
 
-def build_package(path: pathlib.Path, files: dict[str, bytes], ciphered: bool = True) -> None:
+def build_package(
+    path: pathlib.Path,
+    files: dict[str, bytes],
+    ciphered: bool = True,
+    table_size: int = TEST_TABLE_SIZE,
+) -> None:
     payload_area = bytearray()
     entries = []
     for name, payload in files.items():
@@ -32,7 +41,7 @@ def build_package(path: pathlib.Path, files: dict[str, bytes], ciphered: bool = 
         entries.append((name, offset, len(payload)))
 
     entries.sort(key=lambda item: kspkg.fnv1a64(item[0]))
-    table = bytearray(kspkg.TABLE_SIZE)
+    table = bytearray(table_size)
     for index, (name, offset, size) in enumerate(entries):
         base = index * kspkg.ENTRY_SIZE
         encoded = name.encode("utf-8")
@@ -75,6 +84,20 @@ class PackageReadTests(unittest.TestCase):
     def test_key_is_recovered(self):
         with kspkg.KsPkg(self.pkg) as package:
             self.assertEqual(package.key, TEST_KEY)
+
+    def test_table_size_is_detected(self):
+        # 32 MB table (the synthesised default) is recognised...
+        with kspkg.KsPkg(self.pkg) as package:
+            self.assertEqual(package._table_size, TEST_TABLE_SIZE)
+        # ...and so is the 64 MB table the current game ships.
+        big = self.root / "big.kspkg"
+        build_package(big, {r"uiresources\js\components.js": b"xh();\n"}, table_size=CURRENT_TABLE_SIZE)
+        with kspkg.KsPkg(big) as package:
+            self.assertEqual(package._table_size, CURRENT_TABLE_SIZE)
+            self.assertEqual(
+                package.read_payload(package.require(r"uiresources\js\components.js")),
+                b"xh();\n",
+            )
 
     def test_payloads_round_trip(self):
         with kspkg.KsPkg(self.pkg) as package:

@@ -51,6 +51,8 @@ locked.
 | Patch | What it does |
 | --- | --- |
 | **Eifel free roam: no map border** | Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel, and the rule that sends you back is disabled. |
+| **Walk mode: lower mouse sensitivity** | While walking (F9), the mouse turns a quarter as fast as by default. |
+| **Free roam map: driver numbers in the player list** | The Players tab of the free-roam map shows each driver's car number next to their name. |
 
 Each patch says which game version it was made for. If your game has updated, the patch
 is shown as **Different game version** and won't apply — better than half-applying
