@@ -7,6 +7,7 @@ optionally writes a screenshot, without needing a display - that is what CI runs
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import pathlib
 import sys
@@ -60,7 +61,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _ensure_std_streams() -> None:
+    """A windowed (console=False) build has no stdout/stderr; argparse needs them."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name, None) is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+            except OSError:  # pragma: no cover - last resort
+                setattr(sys, name, io.StringIO())
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_std_streams()
     args = build_parser().parse_args(argv)
 
     # Offscreen has no access to the system font database, so screenshots would
