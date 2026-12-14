@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "id": "walk-head-bob",
+  "name": "Walk mode: head-bob reduction",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Scales the camera bob while walking (F9). 0 turns the walking head-bob off and 1.0 is the game's original amount. Does not affect driving, the free camera, or the small idle sway when standing still.",
+  "parameters": [
+    {
+      "id": "head_bob_scale",
+      "label": "Head-bob amount",
+      "type": "float",
+      "default": 0.5,
+      "min": 0,
+      "max": 1.5,
+      "step": 0.05,
+      "unit": "x",
+      "help": "Scales the camera bob while walking. 0 turns it off, 1 is the game's normal amount."
+    }
+  ],
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "C5 FA 10 77 3C C5 FA 10 7F 40 C5 F8 28 C6 E8 ?? ?? ?? ?? C5 C2 59 0D ?? ?? ?? ?? C5 7A 59 C1 C5 CA 58 C6 E8 ?? ?? ?? ?? C5 C2 59 0D ?? ?? ?? ??"
+      ],
+      "write_at": 5,
+      "expect": "C5 FA 10 7F 40",
+      "patch": "E9 BB F6 FF FF",
+      "guards": [
+        "C5 7A 59 C1",
+        "C5 CA 58 C6",
+        "C5 FA 11 4C 24 48"
+      ],
+      "guard_window": 128
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "C4 41 78 28 6B 80 49 8B E3 41 5F 41 5E 5D C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+      ],
+      "write_at": 15,
+      "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+      "patch": [
+        "C5 FA 10 7F 40 C5 C2 59 3D 07 00 00 00 E9 33 09 00 00 90 90",
+        {
+          "param": "head_bob_scale",
+          "as": "float32le"
+        }
+      ],
+      "guards": [
+        "4C 8B DC 55 57 41 57",
+        "C4 C1 78 29 73 C8"
+      ],
+      "guard_window": 512
+    }
+  ]
+}
