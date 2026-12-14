@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "id": "mute-ffb-in-walk-and-freecam",
+  "name": "Mute force feedback in walk mode and free camera",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Stops force feedback on the steering wheel while the camera is in walk mode or free camera, the same way the game already does when the car is on a dyno or flat plane. Normal driving force feedback is unchanged.",
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": []
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "84 FF 48 83 C4 20 5B C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 89 5C 24 08"
+      ],
+      "write_at": 25,
+      "expect": "48 89 5C 24 08",
+      "patch": "E9 FA 03 00 00",
+      "guards": [],
+      "guard_window": 0
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "41 38 9F 14 8F 00 00 75 14 41 38 9F 98 91 00 00 0F 84 04 01 00 00"
+      ],
+      "write_at": 16,
+      "expect": "0F 84 04 01 00 00",
+      "patch": "E9 A6 FB FF FF 90",
+      "guards": [],
+      "guard_window": 0
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "48 8B 8B 68 8F 00 00 C4 C1 78 28 D2 C5 F8 28 CB 48 8B 01 FF"
+      ],
+      "write_at": 7,
+      "expect": "C4 C1 78 28 D2",
+      "patch": "E9 6F 00 00 00",
+      "guards": [],
+      "guard_window": 0
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "FF 48 8B 9C 24 20 01 00 00 48 81 C4 E0 00 00 00 41 5F 41 5E 41 5D 41 5C 5F 5E 5D C3"
+      ],
+      "write_at": 28,
+      "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+      "patch": "48 89 5C 24 08 31 C0 83 FA 06 0F 94 C0 83 FA 0D 41 0F 94 C2 44 08 D0 88 05 24 93 BB 06 E9 E4 FB FF FF",
+      "guards": [],
+      "guard_window": 0
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "81 C4 B8 00 00 00 5B 5D C3 C7"
+      ],
+      "write_at": 29,
+      "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+      "patch": "80 3D 94 81 04 05 00 0F 85 4E 04 00 00 E9 4D 05 00 00 CC CC CC CC CC CC CC CC CC CC CC CC CC CC 80 3D 74 81 04 05 00 75 0A C4 C1 78 28 D2 E9 7E FF FF FF C5 E0 57 DB C5 E8 57 D2 E9 71 FF FF FF",
+      "guards": [],
+      "guard_window": 0
+    }
+  ]
+}

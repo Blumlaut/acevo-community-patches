@@ -884,6 +884,7 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
 
     drift: list[str] = []
     payloads: list[tuple[pathlib.Path, bytes]] = []
+    bytes_targets: dict[pathlib.Path, bytes] = {}
     container_writes: list[tuple[str, str, bytes]] = []
 
     for file_entry in entry.get("files", []):
@@ -937,7 +938,12 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
             )
             continue
         if file_entry["kind"] == "bytes":
-            data = path.read_bytes()
+            # Several changes can land in the same file. Edit one working copy
+            # and write it once at the end; separate snapshots would overwrite
+            # each other's restores.
+            data = bytes_targets.get(path)
+            if data is None:
+                data = path.read_bytes()
             for change in file_entry["changes"]:
                 offset = change["offset"]
                 length = change["length"]
@@ -952,7 +958,7 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
                 edited = bytearray(data)
                 edited[offset : offset + length] = bytes.fromhex(change["orig"])
                 data = bytes(edited)
-            payloads.append((path, data))
+            bytes_targets[path] = data
         else:
             data = path.read_bytes()
             if _sha(data) != file_entry.get("sha256_after") and not force:
@@ -968,6 +974,9 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
             "status": "refused",
             "detail": "; ".join(drift) + " - use --force to restore the backup anyway",
         }
+
+    for path, data in bytes_targets.items():
+        payloads.append((path, data))
 
     if dry_run:
         return {"id": patch_id, "status": "would revert", "detail": ""}

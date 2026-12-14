@@ -296,6 +296,51 @@ class ApplyTests(Base):
         self.assertEqual(self.exe.read_bytes(), original)
         self.assertEqual(self.store.load()["patches"], {})
 
+    def test_two_changes_in_one_file_both_revert(self):
+        payload = b"\x90" * 16 + b"AAAA" + b"\x90" * 16 + b"BBBB" + b"\x90" * 16
+        self.exe.write_bytes(payload)
+        folder = self.lib / "multi"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "multi",
+                    "name": "two edits in one file",
+                    "version": "1.0.0",
+                    "game": {"exe": "AssettoCorsaEVO.exe"},
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "file": "AssettoCorsaEVO.exe",
+                            "region": ".text",
+                            "anchors": ["41 41 41 41"],
+                            "write_at": 0,
+                            "expect": "41 41",
+                            "patch": "11 11",
+                        },
+                        {
+                            "kind": "bytes",
+                            "file": "AssettoCorsaEVO.exe",
+                            "region": ".text",
+                            "anchors": ["42 42 42 42"],
+                            "write_at": 0,
+                            "expect": "42 42",
+                            "patch": "22 22",
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        recipe = recipemod.load_recipe(folder / "recipe.json")
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        patched = self.exe.read_bytes()
+        self.assertIn(b"\x11\x11", patched)
+        self.assertIn(b"\x22\x22", patched)
+        self.assertEqual(engine.revert_patch(self.store, "multi")["status"], "reverted")
+        self.assertEqual(self.exe.read_bytes(), payload)
+
     def test_revert_refuses_foreign_change(self):
         recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS)
         self.apply(recipe)
