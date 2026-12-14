@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": "freeroam-player-list-kick",
+  "name": "Free roam map: kick button in the player list",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Adds a Kick button to each player in the Players tab of the free-roam map for server admins. Clicking it sends the server's kick command for that player's car number. Only shown for admins.",
+  "requires": [
+    "prefer-loose-overrides"
+  ],
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "loose",
+      "target": "uiresources/ingame.html",
+      "replace": "files/ingame.html"
+    },
+    {
+      "kind": "loose",
+      "target": "uiresources/js/freeroam-kick.js",
+      "replace": "files/freeroam-kick.js"
+    }
+  ]
+}

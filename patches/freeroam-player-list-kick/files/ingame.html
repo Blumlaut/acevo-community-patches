@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <script src='js/cohtml.js'></script>
+    <script type="module" src='js/components.js'></script>
+
+    <link rel='stylesheet' type='text/css' href='css/ui.css'>
+    <link rel='stylesheet' type='text/css' href='css/uicomponents.css'>
+</head>
+
+<body class="ingame" data-bind-class-toggle="singleplayer:!IsFlagSet(InSessionFlags.Multiplayer,{{ModelUISessionState}});multiplayer:IsFlagSet(InSessionFlags.Multiplayer,{{ModelUISessionState}});disconnected:{{ModelUIState}}.online_status=='UIOnlineDisconnected';is-admin:{{ModelUIState}}.is_admin;is-spectator:{{ModelUIState}}.is_spectator">
+    <ks-dev-reloadbutton></ks-dev-reloadbutton>
+    <div class="absolutecenter">
+        <div id="main-container">
+            <ks-ingame data-bind-process="ingame_process({{ModelUISessionState}}, {{ModelMenuState}})" rootpage></ks-ingame>
+            <ks-controlhints>
+                <div slot="controls">
+                </div>
+            </ks-controlhints>
+        </div>
+    </div>
+    <ks-pausemenu id="ks-pausemenu" class=""></ks-pausemenu>
+    <ks-freeroam-tabs data-bind-if="{{ModelUIState}}.gamemode=='freeroam' && ['pause','freeroam-map'].includes({{ModelMenuState}}.activeMenu)"></ks-freeroam-tabs>
+    <ks-modaldialog></ks-modaldialog>
+    <script src='js/freeroam-kick.js'></script>
+</body>
+
+</html>
