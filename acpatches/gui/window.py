@@ -1137,11 +1137,24 @@ class MainWindow(QMainWindow):
             )
 
     def _about(self) -> None:
-        QMessageBox.about(
-            self,
-            "About",
+        url = "https://github.com/Blumlaut/acevo-community-patches"
+        box = QMessageBox(self)
+        box.setWindowTitle("About")
+        box.setIcon(QMessageBox.Information)
+        box.setTextFormat(Qt.RichText)
+        box.setText(
             "<b>AC Evo Community Patches</b><br><br>"
             "Patches for Assetto Corsa EVO.<br>"
             "Apply what you choose, and undo it whenever you like.<br>"
-            "Steam can also restore the original files at any time.",
+            "Steam can also restore the original files at any time.<br><br>"
+            f"<a href='{url}'>{url}</a>"
         )
+        box.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        label = box.findChild(QLabel, "qt_msgbox_label")
+        if label is not None:
+            label.setOpenExternalLinks(True)
+        github = box.addButton("Open GitHub", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        if box.clickedButton() is github:
+            QDesktopServices.openUrl(url)

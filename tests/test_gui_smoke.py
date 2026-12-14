@@ -375,6 +375,27 @@ class WindowTests(Base):
             window_module.is_elevated = original_elevated
             self.window._update_actions()
 
+    def test_about_links_to_repository(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        import acpatches.gui.window as window_module
+
+        captured = {}
+        original_exec = QMessageBox.exec
+
+        def fake_exec(box):
+            captured["text"] = box.text()
+            captured["buttons"] = [button.text() for button in box.buttons()]
+            return 0
+
+        QMessageBox.exec = fake_exec
+        try:
+            self.window._about()
+        finally:
+            QMessageBox.exec = original_exec
+        self.assertIn("https://github.com/Blumlaut/acevo-community-patches", captured["text"])
+        self.assertIn("Open GitHub", captured["buttons"])
+
     def test_checkbox_toggle_via_model(self):
         result = scanner.scan(self.lib, self.window._install(), None)
         self.window.model.set_rows(result.rows)
