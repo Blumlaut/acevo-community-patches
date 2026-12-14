@@ -1,4 +1,4 @@
-/* AC Evo Community Patches: kick button in the free-roam player list. */
+/* AC Evo Community Patches: free-roam admin tools. */
 (() => {
     "use strict";
 

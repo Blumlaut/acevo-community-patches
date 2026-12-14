@@ -1,8 +1,8 @@
-# Free roam map: kick button in the player list
+# Free roam map: admin tools
 
-Adds a red **Kick** button next to each player in the Players tab of the free-roam
-map. It is shown to server admins and sends the game's kick command for that
-player's car number into chat.
+Adds admin tools to the Players tab of the free-roam map. Currently this adds a red
+**Kick** button next to each player. It is shown to server admins and sends the
+game's kick command for that player's car number into chat.
 
 This patch needs **Core: Loose file support** first. It does not replace the
 game's UI script, so the driver-number and map-zoom patches keep working.
