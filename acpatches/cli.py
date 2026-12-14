@@ -225,6 +225,23 @@ def cmd_apply(args, install: Install | None) -> int:
     return 0
 
 
+def cmd_update(args, install: Install | None) -> int:
+    if install is None:
+        raise TargetError("updating needs a game folder (pass --game-dir)")
+    selection = load_selection(args.targets, args.patch_dir)
+    selection = apply_overrides(selection, args.set)
+    store = Store(install.directory)
+    results = [
+        engine.update_patch(store, recipe, install=install, dry_run=args.dry_run)
+        for recipe in selection
+    ]
+    rows = [[r["id"], r["status"], r["detail"]] for r in results]
+    _emit(args, _table(rows, ["patch", "result", "detail"]) if not args.json else results)
+    if any(r["status"] in ("failed", "refused") for r in results):
+        return 1
+    return 0
+
+
 def cmd_revert(args, install: Install | None) -> int:
     if install is None:
         raise TargetError("reverting needs a game folder (pass --game-dir)")
@@ -477,6 +494,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--dry-run", action="store_true")
 
+    p = sub.add_parser(
+        "update",
+        help="update an applied patch to a newer recipe or new option values",
+    )
+    p.add_argument("targets", nargs="+")
+    p.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="PATCH.PARAM=VALUE",
+        help="override a patch option (repeatable)",
+    )
+    p.add_argument("--dry-run", action="store_true")
+
     p = sub.add_parser("revert", help="restore the original files")
     p.add_argument("targets", nargs="*")
     p.add_argument("--all", action="store_true")
@@ -507,6 +538,7 @@ COMMANDS = {
     "validate": cmd_validate,
     "plan": cmd_plan,
     "apply": cmd_apply,
+    "update": cmd_update,
     "revert": cmd_revert,
     "pkg": cmd_pkg,
     "game": cmd_game,
@@ -528,12 +560,12 @@ def main(argv: list[str] | None = None) -> int:
             except TargetError:
                 install = None
     except TargetError as exc:
-        if args.command in ("plan", "apply", "revert"):
+        if args.command in ("plan", "apply", "update", "revert"):
             print(f"error: {exc}", file=sys.stderr)
             return 2
         print(f"note: {exc}", file=sys.stderr)
 
-    if args.command in ("apply", "revert") and install is not None:
+    if args.command in ("apply", "update", "revert") and install is not None:
         if is_running():
             print("error: Assetto Corsa EVO is running - close the game first", file=sys.stderr)
             return 2

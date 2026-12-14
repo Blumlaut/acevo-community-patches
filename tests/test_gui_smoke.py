@@ -261,13 +261,109 @@ class WindowTests(Base):
             self.assertTrue(self.window.revert_all_button.isEnabled())
 
             applied = []
+            updated = []
             reverted = []
-            self.window._apply_rows = lambda picked: applied.extend(picked)
+
+            def fake_checked(apply_rows, update_rows):
+                applied.extend(apply_rows)
+                updated.extend(update_rows)
+
+            self.window._apply_checked = fake_checked
             self.window._revert_rows = lambda picked: reverted.extend(picked)
             self.window._apply_all()
             self.window._revert_all()
             self.assertEqual([row.id for row in applied], ["p0"])
+            self.assertEqual(updated, [])
             self.assertEqual([row.id for row in reverted], ["p1"])
+        finally:
+            window_module.is_elevated = original_elevated
+            self.window._update_actions()
+
+    def test_applied_patch_shows_update_for_new_version_or_options(self):
+        import json
+
+        from PySide6.QtWidgets import QDoubleSpinBox
+
+        from acpatches import recipe as recipemod
+
+        folder = self.lib / "param"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "param",
+                    "name": "param",
+                    "version": "1.2.0",
+                    "parameters": [
+                        {
+                            "id": "value",
+                            "label": "Value",
+                            "type": "float",
+                            "default": 1.5,
+                            "min": 0.0,
+                            "max": 3.0,
+                            "step": 0.25,
+                        }
+                    ],
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "file": "AssettoCorsaEVO.exe",
+                            "offset": 0,
+                            "expect": "90 90 90 90",
+                            "patch": [{"param": "value", "as": "float32le"}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        recipe = recipemod.load_recipe(folder / "recipe.json")
+        row = scanner.PatchRow(
+            recipe,
+            scanner.KIND_APPLIED,
+            values={"value": 1.5},
+            applied_version="1.1.0",
+        )
+        self.window.result = scanner.ScanResult(patch_dir=self.lib, rows=[row])
+        self.window.model.set_rows([row])
+        self.window.model.set_checked({row.id})
+        self.window._param_values["param"] = {"value": 1.5}
+        self.window._render_parameters([row])
+        self.window._render_details([row])
+
+        import acpatches.gui.window as window_module
+
+        original_elevated = window_module.is_elevated
+        try:
+            window_module.is_elevated = lambda: True
+            self.window._update_actions()
+            self.assertTrue(row.outdated)
+            self.assertTrue(self.window._row_update_needed(row))
+            self.assertTrue(self.window.action_apply.isEnabled())
+            self.assertEqual(self.window.apply_button.text(), "Update checked")
+            self.assertTrue(self.window.params_notice.isVisible())
+            self.assertIn("newer version", self.window.params_notice.text())
+            self.assertIn("v1.2.0", self.window.params_notice.text())
+            self.assertIn("Update available", self.window.details.toPlainText())
+
+            row.applied_version = "1.2.0"
+            fields = self.window.params_host.findChildren(QDoubleSpinBox)
+            fields[0].setValue(2.25)
+            self.app.processEvents()
+            self.assertTrue(self.window._row_update_needed(row))
+            self.assertEqual(self.window._recipe_with_values(row).values, {"value": 2.25})
+            self.assertFalse(row.outdated)
+            self.assertIn("already applied", self.window.params_notice.text())
+            row.applied_version = "1.1.0"
+            self.window._update_param_notice()
+            self.assertIn("options have changed", self.window.params_notice.text())
+
+            self.window.model.set_checked(set())
+            self.window._update_actions()
+            self.assertEqual(self.window.apply_button.text(), "Apply checked")
+            self.assertFalse(self.window.action_apply.isEnabled())
         finally:
             window_module.is_elevated = original_elevated
             self.window._update_actions()

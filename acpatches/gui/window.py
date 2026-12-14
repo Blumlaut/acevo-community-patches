@@ -523,15 +523,38 @@ class MainWindow(QMainWindow):
         self._render_details(rows)
         self._render_parameters(rows)
 
+    def _row_update_needed(self, row: scanner.PatchRow) -> bool:
+        """True when an applied patch has a newer recipe or changed options."""
+        if not row.revertible or row.recipe is None:
+            return False
+        if row.outdated:
+            return True
+        if not row.recipe.parameters:
+            return False
+        current = self._param_values.get(row.id, {})
+        base = row.values or {}
+        for parameter in row.recipe.parameters:
+            try:
+                now = float(current.get(parameter.id, parameter.default))
+                was = float(base.get(parameter.id, parameter.default))
+            except (TypeError, ValueError):
+                continue
+            if abs(now - was) > 1e-9:
+                return True
+        return False
+
     def _update_actions(self) -> None:
         rows = self._checked_rows()
         can_write = is_elevated() and not self.result.game_running
         apply_ready = any(row.actionable for row in rows)
+        update_ready = any(self._row_update_needed(row) for row in rows)
         revert_ready = any(row.revertible for row in rows)
         all_apply = [row for row in self.model._rows if row.actionable]
         all_revert = [row for row in self.model._rows if row.revertible]
 
-        self.action_apply.setEnabled(not self._busy and can_write and apply_ready)
+        self.action_apply.setEnabled(
+            not self._busy and can_write and (apply_ready or update_ready)
+        )
         self.action_revert.setEnabled(not self._busy and can_write and revert_ready)
         self.apply_all_button.setEnabled(not self._busy and can_write and bool(all_apply))
         self.revert_all_button.setEnabled(not self._busy and can_write and bool(all_revert))
@@ -546,6 +569,15 @@ class MainWindow(QMainWindow):
 
         if self._busy:
             return
+        if apply_ready and update_ready:
+            label = "Apply / update checked"
+        elif update_ready:
+            label = "Update checked"
+        else:
+            label = "Apply checked"
+        self.action_apply.setText(label)
+        self.apply_button.setText(label)
+
         reason = (
             "Close Assetto Corsa EVO first"
             if self.result.game_running
@@ -579,7 +611,9 @@ class MainWindow(QMainWindow):
             self.revert_all_button.setToolTip(reason)
         else:
             self.action_apply.setToolTip(
-                "" if apply_ready else "None of the ticked patches can be applied"
+                ""
+                if (apply_ready or update_ready)
+                else "None of the ticked patches can be applied or updated"
             )
             self.action_revert.setToolTip(
                 "" if revert_ready else "None of the ticked patches can be reverted"
@@ -648,6 +682,13 @@ class MainWindow(QMainWindow):
         if recipe.conflicts:
             parts.append(
                 f"<p>Conflicts with: {html.escape(', '.join(recipe.conflicts))}</p>"
+            )
+        if row.outdated:
+            parts.append(
+                "<p style='margin:0 0 6px 0'><b>Update available:</b> "
+                f"v{html.escape(recipe.version)} "
+                f"(applied v{html.escape(row.applied_version)}). "
+                "Tick this patch and click Update checked to update it.</p>"
             )
 
         parts.append("<h3 style='margin:12px 0 4px 0'>What it changes</h3><ul>")
@@ -728,6 +769,7 @@ class MainWindow(QMainWindow):
         # patch, and that must still store the value on the patch it belongs to.
         self._param_values.setdefault(patch_id, {})[param_id] = value
         self._update_param_notice()
+        self._update_actions()
 
     def _update_param_notice(self) -> None:
         if self._param_row is None:
@@ -744,10 +786,24 @@ class MainWindow(QMainWindow):
             > 1e-9
             for p in (row.recipe.parameters if row.recipe else [])
         )
-        if row.revertible and changed:
-            self.params_notice.setText(
-                "This patch is already applied. Revert it before changing these options."
-            )
+        if row.revertible and (changed or row.outdated):
+            if row.outdated and changed:
+                text = (
+                    f"A newer version (v{row.recipe.version}) is available, and "
+                    "these options have changed. Tick this patch and click "
+                    "Update checked."
+                )
+            elif row.outdated:
+                text = (
+                    f"A newer version (v{row.recipe.version}) is available. "
+                    "Tick this patch and click Update checked to update it."
+                )
+            else:
+                text = (
+                    "This patch is already applied. Tick it and click "
+                    "Update checked to apply these options."
+                )
+            self.params_notice.setText(text)
             self.params_notice.setVisible(True)
         else:
             self.params_notice.setVisible(False)
@@ -760,6 +816,7 @@ class MainWindow(QMainWindow):
             parameter.id: parameter.default for parameter in row.recipe.parameters
         }
         self._render_parameters([row])
+        self._update_actions()
 
     # -- presets ---------------------------------------------------------
     def _reload_presets(self, select: str | None = None) -> None:
@@ -931,14 +988,16 @@ class MainWindow(QMainWindow):
         }
         return recipe.with_values(values)
 
-    def _apply(self) -> None:
-        self._apply_rows([row for row in self._checked_rows() if row.actionable])
+    def _parameter_summary(self, recipe) -> str:
+        if recipe is None or not recipe.parameters:
+            return ""
+        return ", ".join(
+            f"{parameter.label} {recipe.values[parameter.id]:g}{parameter.unit}"
+            for parameter in recipe.parameters
+        )
 
-    def _apply_all(self) -> None:
-        self._apply_rows([row for row in self.model._rows if row.actionable])
-
-    def _apply_rows(self, rows: list[scanner.PatchRow]) -> None:
-        if not rows:
+    def _apply_checked(self, apply_rows: list[scanner.PatchRow], update_rows: list[scanner.PatchRow]) -> None:
+        if not apply_rows and not update_rows:
             return
         install = self._install()
         if install is None:
@@ -949,33 +1008,60 @@ class MainWindow(QMainWindow):
             "Your game files are backed up automatically, so this can be undone.",
             "Close Assetto Corsa EVO before continuing.",
         ]
-        if not self._confirm(rows, "Apply", notes):
+        if update_rows:
+            notes.append(
+                "Applied patches with new versions or options are updated without "
+                "changing the original backup."
+            )
+        apply_recipes = []
+        for row in apply_rows:
+            recipe = self._recipe_with_values(row)
+            summary = self._parameter_summary(recipe)
+            if summary:
+                notes.append(f"{recipe.name}: {summary}")
+            apply_recipes.append(recipe)
+        update_recipes = []
+        for row in update_rows:
+            recipe = self._recipe_with_values(row)
+            summary = self._parameter_summary(recipe)
+            notes.append(
+                f"{recipe.name}: update to v{recipe.version}"
+                + (f" — {summary}" if summary else "")
+            )
+            update_recipes.append(recipe)
+
+        verb = "Update" if not apply_rows else "Apply"
+        if not self._confirm(apply_rows + update_rows, verb, notes):
             return
 
         store = self._store(install)
-        recipes = []
-        for row in rows:
-            recipe = self._recipe_with_values(row)
-            if recipe.parameters:
-                notes.append(
-                    f"{recipe.name}: "
-                    + ", ".join(
-                        f"{parameter.label} {recipe.values[parameter.id]:g}{parameter.unit}"
-                        for parameter in recipe.parameters
-                    )
-                )
-            recipes.append(recipe)
-
-        self._set_busy(True, "Applying…")
+        self._set_busy(True, "Updating…" if not apply_rows else "Applying…")
 
         def work():
-            plans = engine.plan_set(recipes, install, store.load())
-            return engine.apply_plans(plans, store)
+            results = []
+            if apply_recipes:
+                plans = engine.plan_set(apply_recipes, install, store.load())
+                results.extend(engine.apply_plans(plans, store))
+            for recipe in update_recipes:
+                results.append(engine.update_patch(store, recipe, install=install))
+            return results
 
         task = Task(work)
         task.signals.finished.connect(self._on_applied)
         task.signals.failed.connect(self._on_task_failed)
         self.pool.start(task)
+
+    def _apply(self) -> None:
+        checked = self._checked_rows()
+        self._apply_checked(
+            [row for row in checked if row.actionable],
+            [row for row in checked if self._row_update_needed(row)],
+        )
+
+    def _apply_all(self) -> None:
+        self._apply_checked(
+            [row for row in self.model._rows if row.actionable], []
+        )
 
     def _on_applied(self, results: list[dict]) -> None:
         self._set_busy(False)
@@ -983,7 +1069,7 @@ class MainWindow(QMainWindow):
         failed = [r for r in results if r["status"] in ("failed", "refused")]
         (QMessageBox.warning if failed else QMessageBox.information)(
             self,
-            "Apply",
+            "Apply / update",
             "\n".join(lines) or "nothing to do",
         )
         self.refresh()

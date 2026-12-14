@@ -50,6 +50,7 @@ class PatchRow:
     plan: object | None = None
     changes: list[dict] = field(default_factory=list)
     values: dict = field(default_factory=dict)
+    applied_version: str = ""
 
     @property
     def id(self) -> str:
@@ -92,6 +93,15 @@ class PatchRow:
     @property
     def revertible(self) -> bool:
         return self.kind == KIND_APPLIED
+
+    @property
+    def outdated(self) -> bool:
+        return bool(
+            self.revertible
+            and self.recipe is not None
+            and self.applied_version
+            and self.applied_version != self.recipe.version
+        )
 
 
 @dataclass
@@ -218,14 +228,21 @@ def scan(
                 "files missing": KIND_UNRESOLVED,
             }.get(status["status"], KIND_UNRESOLVED)
             plan = engine.plan_recipe(recipe, install, entry, cache)
+            applied_version = str(entry.get("version") or "")
+            detail = status.get("detail", "")
+            if kind == KIND_APPLIED and applied_version and applied_version != recipe.version:
+                detail = (
+                    (detail + " — ") if detail else ""
+                ) + f"newer version v{recipe.version} available"
             result.rows.append(
                 PatchRow(
                     recipe,
                     kind,
-                    status.get("detail", ""),
+                    detail,
                     plan,
                     describe_plan(plan, recipe),
                     values=_row_values(recipe, entry),
+                    applied_version=applied_version,
                 )
             )
             continue

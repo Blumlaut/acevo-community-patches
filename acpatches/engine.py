@@ -547,6 +547,311 @@ def plan_set(
     return plans
 
 
+def _container_key(container: str, entry_path: str) -> tuple[str, str]:
+    return (
+        str(container).replace("/", "\\").casefold(),
+        str(entry_path).replace("/", "\\").casefold(),
+    )
+
+
+def _original_snapshots(
+    store: Store, state_entry: dict
+) -> tuple[dict[pathlib.Path, bytes], dict[tuple[str, str], bytes], list[str]]:
+    """Reconstruct the pre-patch content of everything an applied patch owns.
+
+    Used before updating an applied patch so the new recipe can be resolved
+    against the original bytes without first writing anything to disk.
+    """
+    files: dict[pathlib.Path, bytes] = {}
+    containers: dict[tuple[str, str], bytes] = {}
+    file_work: dict[pathlib.Path, bytearray] = {}
+    container_work: dict[tuple[str, str], bytearray] = {}
+    current_files: dict[pathlib.Path, bytes] = {}
+    current_containers: dict[tuple[str, str], bytes] = {}
+    errors: list[str] = []
+
+    for file_entry in state_entry.get("files", []):
+        kind = file_entry.get("kind")
+        if kind == "bytes":
+            path = pathlib.Path(store.game_dir) / file_entry.get("path", "")
+            try:
+                current = current_files.get(path)
+                if current is None:
+                    current = path.read_bytes()
+                    current_files[path] = current
+                working = file_work.get(path)
+                if working is None:
+                    working = bytearray(current)
+                    file_work[path] = working
+                for change in file_entry.get("changes", []):
+                    offset = int(change["offset"])
+                    length = int(change["length"])
+                    patch = bytes.fromhex(change["patch"])
+                    orig = bytes.fromhex(change["orig"])
+                    if current[offset : offset + length] != patch:
+                        errors.append(
+                            f"{file_entry.get('path')}@0x{offset:x} was changed by something else"
+                        )
+                        continue
+                    working[offset : offset + length] = orig
+            except (OSError, KeyError, ValueError) as exc:
+                errors.append(f"{file_entry.get('path')}: cannot read original ({exc})")
+            continue
+
+        if kind == "kspkg":
+            container = file_entry.get("path", "")
+            entry_path = file_entry.get("entry", "")
+            key = _container_key(container, entry_path)
+            try:
+                current = current_containers.get(key)
+                if current is None:
+                    current, resolved = _read_container(
+                        store.game_dir, container, entry_path
+                    )
+                    entry_path = resolved
+                    key = _container_key(container, entry_path)
+                    current_containers[key] = current
+                working = container_work.get(key)
+                if working is None:
+                    working = bytearray(current)
+                    container_work[key] = working
+                for change in file_entry.get("changes", []):
+                    offset = int(change["offset"])
+                    length = int(change["length"])
+                    patch = bytes.fromhex(change["patch"])
+                    orig = bytes.fromhex(change["orig"])
+                    if current[offset : offset + length] != patch:
+                        errors.append(
+                            f"{entry_path}@0x{offset:x} was changed by something else"
+                        )
+                        continue
+                    working[offset : offset + length] = orig
+            except (OSError, kspkg.KsPkgError, KeyError, ValueError) as exc:
+                errors.append(f"{entry_path}: cannot read original ({exc})")
+            continue
+
+        if kind == "payload":
+            container = file_entry.get("path", "")
+            entry_path = file_entry.get("entry", "")
+            key = _container_key(container, entry_path)
+            try:
+                current, resolved = _read_container(store.game_dir, container, entry_path)
+                entry_path = resolved
+                key = _container_key(container, entry_path)
+                if _sha(current) != file_entry.get("sha256_after"):
+                    errors.append(f"{entry_path} was changed by something else")
+                    continue
+                containers[key] = store.read_backup(file_entry["backup"])
+            except (OSError, kspkg.KsPkgError, KeyError) as exc:
+                errors.append(f"{entry_path}: cannot read original ({exc})")
+            continue
+
+        if kind == "file":
+            path = pathlib.Path(store.game_dir) / file_entry.get("path", "")
+            try:
+                current = path.read_bytes()
+                if _sha(current) != file_entry.get("sha256_after"):
+                    errors.append(f"{file_entry.get('path')} was changed by something else")
+                    continue
+                files[path] = store.read_backup(file_entry["backup"])
+            except (OSError, KeyError) as exc:
+                errors.append(f"{file_entry.get('path')}: cannot read original ({exc})")
+            continue
+
+        errors.append(f"unknown applied-file record kind {kind!r}")
+
+    for path, working in file_work.items():
+        files[path] = bytes(working)
+    for key, working in container_work.items():
+        containers[key] = bytes(working)
+    return files, containers, errors
+
+
+def plan_update(
+    recipe: Recipe,
+    install: Install,
+    state_entry: dict,
+    store: Store,
+) -> Plan:
+    """Resolve a newer recipe/option set against the pre-patch content."""
+    plan = Plan(recipe, install)
+
+    if recipe.game.exe and recipe.game.exe != install.exe_name:
+        plan.errors.append(
+            f"recipe targets {recipe.game.exe!r}, this install has {install.exe_name!r}"
+        )
+    compatibility = recipe.game.compatibility
+    if compatibility != "generic":
+        available = install.identifiers()
+        if not set(compatibility) & available:
+            plan.errors.append(
+                "made for game version "
+                f"{', '.join(compatibility)}; this is {install.label()}"
+            )
+
+    original_files, original_containers, snapshot_errors = _original_snapshots(
+        store, state_entry
+    )
+    plan.errors.extend(snapshot_errors)
+    if plan.errors:
+        return plan
+
+    cache: dict = {}
+    for index, change in enumerate(recipe.changes):
+        if change.container and change.kind in ("bytes", "payload"):
+            key = _container_key(change.container, change.file)
+            try:
+                if key in original_containers:
+                    payload = original_containers[key]
+                    entry_path = change.file
+                else:
+                    payload, entry_path = _read_container(
+                        install.directory,
+                        change.container,
+                        change.file,
+                        cache,
+                    )
+                    key = _container_key(change.container, entry_path)
+            except (OSError, kspkg.KsPkgError) as exc:
+                plan.errors.append(f"{change.container}: {exc}")
+                continue
+            package = install.path_of(change.container)
+            if change.kind == "bytes":
+                offset, state, detail = _locate_bytes(change, payload, None)
+                if state != CLEAN:
+                    plan.errors.append(f"{change.file} inside {change.container}: {detail or state}")
+                plan.hits.append(
+                    Hit(index, change, package, offset, state, detail, change.container, entry_path)
+                )
+            else:
+                try:
+                    replacement = (
+                        recipe.directory / (change.replace or "")
+                    ).resolve().read_bytes()
+                    wanted = (
+                        kspkg.pad_protobuf(replacement, len(payload))
+                        if change.pad == "protobuf"
+                        else replacement
+                    )
+                except (OSError, kspkg.KsPkgError) as exc:
+                    plan.errors.append(f"{change.file}: {exc}")
+                    continue
+                if len(wanted) != len(payload):
+                    plan.errors.append(
+                        f"{change.file}: replacement must be exactly {len(payload)} bytes"
+                    )
+                    continue
+                if payload == wanted:
+                    plan.errors.append(f"{change.file}: replacement is unchanged")
+                    state = NOT_FOUND
+                elif change.sha256_before and _sha(payload) != change.sha256_before:
+                    plan.errors.append(f"{change.file}: original does not match recipe")
+                    state = NOT_FOUND
+                else:
+                    state = CLEAN
+                plan.hits.append(
+                    Hit(index, change, package, None, state, "", change.container, entry_path)
+                )
+            continue
+
+        relative = change.file if change.kind == "bytes" else (change.target or change.file)
+        try:
+            path = install.path_of(relative)
+        except Exception as exc:
+            plan.errors.append(f"{relative}: {exc}")
+            continue
+        try:
+            data = original_files.get(path)
+            if data is None:
+                data = path.read_bytes()
+        except OSError as exc:
+            plan.errors.append(f"{relative}: cannot read ({exc})")
+            continue
+
+        if change.kind == "bytes":
+            image = None
+            if path.suffix.lower() == ".exe":
+                try:
+                    image = pemod.PE64(str(path), data)
+                except pemod.PEError:
+                    image = None
+            offset, state, detail = _locate_bytes(change, data, image)
+            if state != CLEAN:
+                plan.errors.append(f"{relative}: {detail or state}")
+            plan.hits.append(Hit(index, change, path, offset, state, detail))
+            continue
+
+        try:
+            replacement = (recipe.directory / (change.replace or "")).resolve().read_bytes()
+        except OSError as exc:
+            plan.errors.append(f"{relative}: cannot read replacement ({exc})")
+            continue
+        if _sha(data) == _sha(replacement):
+            plan.errors.append(f"{relative}: replacement is unchanged")
+            state = NOT_FOUND
+        elif change.sha256_before and _sha(data) != change.sha256_before:
+            plan.errors.append(f"{relative}: original does not match recipe")
+            state = NOT_FOUND
+        else:
+            state = CLEAN
+        plan.hits.append(Hit(index, change, path, None, state))
+
+    return plan
+
+
+def update_patch(
+    store: Store,
+    recipe: Recipe,
+    install: Install | None = None,
+    *,
+    dry_run: bool = False,
+) -> dict:
+    """Update an applied patch to a newer recipe version and/or option values.
+
+    The new recipe is resolved against the reconstructed pre-patch content
+    before anything is touched. Execution then restores the original and
+    applies the new recipe through the normal apply path, so the original
+    backup and reversibility rules remain intact.
+    """
+    state = store.load()
+    entry = state["patches"].get(recipe.id)
+    if not entry:
+        return {"id": recipe.id, "status": "skipped", "detail": "not applied by this tool"}
+    if install is None:
+        install = Install(store.game_dir)
+    if (
+        entry.get("version") == recipe.version
+        and dict(entry.get("parameters") or {}) == dict(recipe.values)
+    ):
+        return {"id": recipe.id, "status": "skipped", "detail": "already up to date"}
+
+    plan = plan_update(recipe, install, entry, store)
+    if not plan.ok:
+        return {"id": recipe.id, "status": "refused", "detail": "; ".join(plan.errors)}
+    if dry_run:
+        return {"id": recipe.id, "status": "would update", "detail": f"v{recipe.version}"}
+
+    _require_mutation_allowed()
+    reverted = revert_patch(store, recipe.id)
+    if reverted.get("status") != "reverted":
+        return {
+            "id": recipe.id,
+            "status": "failed",
+            "detail": f"could not restore original for update: {reverted.get('detail', '')}",
+        }
+    plans = plan_set([recipe], install, store.load())
+    results = apply_plans(plans, store)
+    result = next((r for r in results if r.get("id") == recipe.id), None)
+    if result and result.get("status") == "applied":
+        return {"id": recipe.id, "status": "updated", "detail": f"v{recipe.version}"}
+    detail = result.get("detail") if result else "new recipe could not be applied"
+    return {
+        "id": recipe.id,
+        "status": "failed",
+        "detail": f"restored original, then apply failed: {detail}",
+    }
+
+
 # ---------------------------------------------------------------------------
 # apply
 # ---------------------------------------------------------------------------

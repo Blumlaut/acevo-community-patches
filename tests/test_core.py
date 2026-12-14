@@ -397,6 +397,151 @@ class ParameterTests(Base):
             recipemod.load_recipe(good.path)
 
 
+class UpdateTests(Base):
+    def make_param_recipe(self, version: str = "1.0.0", *, reset_exe: bool = True):
+        if reset_exe:
+            self.exe.write_bytes(b"\x90" * 16 + b"AAAA" + b"\x00" * 8 + b"\x90" * 16)
+        raw = {
+            "schema": 1,
+            "id": "param-patch",
+            "name": "parameter patch",
+            "version": version,
+            "parameters": [
+                {
+                    "id": "value",
+                    "label": "Value",
+                    "type": "float",
+                    "default": 1.5,
+                    "min": -2.0,
+                    "max": 3.0,
+                    "step": 0.25,
+                }
+            ],
+            "changes": [
+                {
+                    "kind": "bytes",
+                    "file": "AssettoCorsaEVO.exe",
+                    "anchors": ["41 41 41 41"],
+                    "write_at": 4,
+                    "expect": "00 00 00 00",
+                    "patch": [{"param": "value", "as": "float32le"}],
+                }
+            ],
+        }
+        folder = self.lib / "param-patch"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "recipe.json"
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        return recipemod.load_recipe(path)
+
+    def test_update_applied_patch_option_and_version(self):
+        recipe = self.make_param_recipe()
+        original = self.exe.read_bytes()
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        self.assertEqual(self.exe.read_bytes()[20:24], struct.pack("<f", 1.5))
+
+        newer = self.make_param_recipe(version="1.1.0", reset_exe=False).with_values({"value": 2.25})
+        result = engine.update_patch(self.store, newer, self.install)
+        self.assertEqual(result["status"], "updated", result)
+        self.assertEqual(result["detail"], "v1.1.0")
+        self.assertEqual(self.exe.read_bytes()[20:24], struct.pack("<f", 2.25))
+        entry = self.store.load()["patches"]["param-patch"]
+        self.assertEqual(entry["version"], "1.1.0")
+        self.assertEqual(entry["parameters"], {"value": 2.25})
+        plan = self.plan(newer, entry)
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.describe_state(), "applied")
+
+        self.assertEqual(engine.revert_patch(self.store, "param-patch")["status"], "reverted")
+        self.assertEqual(self.exe.read_bytes(), original)
+
+    def test_update_skips_when_nothing_changed(self):
+        recipe = self.make_param_recipe()
+        self.apply(recipe)
+        result = engine.update_patch(self.store, recipe, self.install)
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(result["detail"], "already up to date")
+
+    def test_update_same_version_with_new_options(self):
+        recipe = self.make_param_recipe()
+        original = self.exe.read_bytes()
+        self.apply(recipe)
+        newer = self.make_param_recipe(reset_exe=False).with_values({"value": -1.0})
+        result = engine.update_patch(self.store, newer, self.install)
+        self.assertEqual(result["status"], "updated", result)
+        self.assertEqual(self.exe.read_bytes()[20:24], struct.pack("<f", -1.0))
+        self.assertEqual(
+            self.store.load()["patches"]["param-patch"]["parameters"], {"value": -1.0}
+        )
+        engine.revert_patch(self.store, "param-patch")
+        self.assertEqual(self.exe.read_bytes(), original)
+
+    def test_update_not_applied_is_skipped_and_dry_run_writes_nothing(self):
+        recipe = self.make_param_recipe()
+        original = self.exe.read_bytes()
+        result = engine.update_patch(self.store, recipe, self.install)
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(self.exe.read_bytes(), original)
+
+        self.apply(recipe)
+        patched = self.exe.read_bytes()
+        newer = self.make_param_recipe(version="1.1.0", reset_exe=False).with_values(
+            {"value": 2.25}
+        )
+        dry = engine.update_patch(self.store, newer, self.install, dry_run=True)
+        self.assertEqual(dry["status"], "would update")
+        self.assertEqual(self.exe.read_bytes(), patched)
+        self.assertEqual(self.store.load()["patches"]["param-patch"]["version"], "1.0.0")
+
+    def test_update_refuses_when_applied_bytes_changed(self):
+        recipe = self.make_param_recipe()
+        self.apply(recipe)
+        data = bytearray(self.exe.read_bytes())
+        data[20] ^= 0xFF
+        self.exe.write_bytes(bytes(data))
+        drifted = self.exe.read_bytes()
+
+        newer = self.make_param_recipe(version="1.1.0", reset_exe=False).with_values({"value": 2.25})
+        result = engine.update_patch(self.store, newer, self.install)
+        self.assertEqual(result["status"], "refused")
+        self.assertIn("changed by something else", result["detail"])
+        # Nothing was rewritten and the old state is still recorded.
+        self.assertEqual(self.exe.read_bytes(), drifted)
+        self.assertEqual(self.store.load()["patches"]["param-patch"]["version"], "1.0.0")
+
+    def test_update_refuses_when_new_recipe_does_not_match_original(self):
+        recipe = self.make_param_recipe()
+        original = self.exe.read_bytes()
+        self.apply(recipe)
+        newer = self.make_param_recipe(version="1.1.0", reset_exe=False).with_values({"value": 2.25})
+        raw = json.loads(newer.path.read_text())
+        raw["changes"][0]["anchors"] = ["41 41 41 42"]  # cannot match original
+        newer.path.write_text(json.dumps(raw), encoding="utf-8")
+        newer = recipemod.load_recipe(newer.path)
+
+        result = engine.update_patch(self.store, newer, self.install)
+        self.assertEqual(result["status"], "refused")
+        self.assertIn("no match", result["detail"])
+        # Preflight failed, so the applied patch was left untouched.
+        self.assertEqual(self.exe.read_bytes()[20:24], struct.pack("<f", 1.5))
+        self.assertEqual(self.store.load()["patches"]["param-patch"]["version"], "1.0.0")
+        self.assertEqual(engine.revert_patch(self.store, "param-patch")["status"], "reverted")
+        self.assertEqual(self.exe.read_bytes(), original)
+
+    def test_scanner_reports_outdated_applied_patch(self):
+        from acpatches.gui import scanner
+
+        recipe = self.make_param_recipe()
+        self.apply(recipe)
+        self.make_param_recipe(version="1.1.0", reset_exe=False)
+        result = scanner.scan(self.lib, self.install, self.store)
+        row = next(row for row in result.rows if row.id == "param-patch")
+        self.assertEqual(row.kind, scanner.KIND_APPLIED)
+        self.assertTrue(row.outdated)
+        self.assertEqual(row.applied_version, "1.0.0")
+        self.assertIn("newer version v1.1.0 available", row.detail)
+
+
 class ApplyTests(Base):
     def test_apply_then_revert_round_trip(self):
         original = self.exe.read_bytes()
