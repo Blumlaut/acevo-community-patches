@@ -56,7 +56,8 @@ from .model import FilterProxy, PatchTableModel
 FILTERS = [
     ("All patches", None),
     ("Ready to apply", {scanner.KIND_APPLICABLE}),
-    ("Applied", {scanner.KIND_APPLIED, scanner.KIND_DRIFTED}),
+    ("Applied", {scanner.KIND_APPLIED, scanner.KIND_UPDATE, scanner.KIND_DRIFTED}),
+    ("Update available", {scanner.KIND_UPDATE}),
     (
         "Needs attention",
         {
@@ -458,6 +459,7 @@ class MainWindow(QMainWindow):
         parts = []
         for kind, label in (
             (scanner.KIND_APPLICABLE, "ready"),
+            (scanner.KIND_UPDATE, "update available"),
             (scanner.KIND_APPLIED, "applied"),
             (scanner.KIND_EXTERNAL, "patched outside this tool"),
             (scanner.KIND_DRIFTED, "changed since applied"),

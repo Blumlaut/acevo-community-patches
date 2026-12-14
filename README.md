@@ -34,9 +34,9 @@ if it isn't, the app will let you point at it once and remembers it.
 Use **Save preset…** to remember which patches are ticked and their options. Pick a saved
 preset and press **Load** to restore that setup without changing anything until you apply.
 
-If a patch you already applied has new options or a newer version, adjust its options,
-tick it, and the button becomes **Update checked**. This updates the applied patch without
-reverting it first.
+An applied patch with a newer version shows the status **Update available**. To update it,
+or to change options on an applied patch, adjust its options, tick it, and the button
+becomes **Update checked**. This updates the applied patch without reverting it first.
 
 Close the game before applying or reverting.
 

@@ -18,6 +18,7 @@ from ..target import Install, TargetError, is_admin, is_running
 
 # status kinds, strongest first
 KIND_APPLIED = "applied"
+KIND_UPDATE = "update"
 KIND_APPLICABLE = "applicable"
 KIND_EXTERNAL = "external"
 KIND_PARTIAL = "partial"
@@ -30,6 +31,7 @@ KIND_INVALID = "invalid"
 
 LABELS = {
     KIND_APPLIED: "Applied",
+    KIND_UPDATE: "Update available",
     KIND_APPLICABLE: "Ready to apply",
     KIND_EXTERNAL: "Patched outside this tool",
     KIND_PARTIAL: "Partly patched outside this tool",
@@ -92,7 +94,7 @@ class PatchRow:
 
     @property
     def revertible(self) -> bool:
-        return self.kind == KIND_APPLIED
+        return self.kind in (KIND_APPLIED, KIND_UPDATE)
 
     @property
     def outdated(self) -> bool:
@@ -228,12 +230,13 @@ def scan(
                 "files missing": KIND_UNRESOLVED,
             }.get(status["status"], KIND_UNRESOLVED)
             applied_version = str(entry.get("version") or "")
-            if kind == KIND_APPLIED and applied_version != recipe.version:
+            if kind == KIND_APPLIED and applied_version and applied_version != recipe.version:
+                kind = KIND_UPDATE
                 plan = engine.plan_update(recipe, install, entry, store)
             else:
                 plan = engine.plan_recipe(recipe, install, entry, cache)
             detail = status.get("detail", "")
-            if kind == KIND_APPLIED and applied_version and applied_version != recipe.version:
+            if kind == KIND_UPDATE:
                 detail = (
                     (detail + " — ") if detail else ""
                 ) + f"newer version v{recipe.version} available"

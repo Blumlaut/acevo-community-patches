@@ -536,8 +536,11 @@ class UpdateTests(Base):
         self.make_param_recipe(version="1.1.0", reset_exe=False)
         result = scanner.scan(self.lib, self.install, self.store)
         row = next(row for row in result.rows if row.id == "param-patch")
-        self.assertEqual(row.kind, scanner.KIND_APPLIED)
+        self.assertEqual(row.kind, scanner.KIND_UPDATE)
+        self.assertEqual(row.label, "Update available")
         self.assertTrue(row.outdated)
+        self.assertTrue(row.revertible)
+        self.assertFalse(row.actionable)
         self.assertEqual(row.applied_version, "1.0.0")
         self.assertIn("newer version v1.1.0 available", row.detail)
 

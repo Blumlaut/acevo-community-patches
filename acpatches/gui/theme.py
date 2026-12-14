@@ -22,6 +22,7 @@ LIGHT = {
     "status": {
         "applicable": "#127a3d",
         "applied": "#1f5fa8",
+        "update": "#9a6b00",
         "external": "#9a6b00",
         "partial": "#9a6b00",
         "drifted": "#b3261e",
@@ -42,6 +43,7 @@ DARK = {
     "status": {
         "applicable": "#6fcf97",
         "applied": "#7cb0f0",
+        "update": "#e0b34e",
         "external": "#e0b34e",
         "partial": "#e0b34e",
         "drifted": "#f0786d",

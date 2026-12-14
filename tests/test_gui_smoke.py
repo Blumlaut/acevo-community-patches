@@ -322,7 +322,7 @@ class WindowTests(Base):
         recipe = recipemod.load_recipe(folder / "recipe.json")
         row = scanner.PatchRow(
             recipe,
-            scanner.KIND_APPLIED,
+            scanner.KIND_UPDATE,
             values={"value": 1.5},
             applied_version="1.1.0",
         )
@@ -339,6 +339,7 @@ class WindowTests(Base):
         try:
             window_module.is_elevated = lambda: True
             self.window._update_actions()
+            self.assertEqual(row.label, "Update available")
             self.assertTrue(row.outdated)
             self.assertTrue(self.window._row_update_needed(row))
             self.assertTrue(self.window.action_apply.isEnabled())
@@ -364,6 +365,12 @@ class WindowTests(Base):
             self.window._update_actions()
             self.assertEqual(self.window.apply_button.text(), "Apply checked")
             self.assertFalse(self.window.action_apply.isEnabled())
+
+            self.window.result = scanner.ScanResult(patch_dir=self.lib, rows=[row])
+            self.window._update_summary()
+            self.assertIn("1 update available", self.window.summary.text())
+            labels = [self.window.filter_box.itemText(i) for i in range(self.window.filter_box.count())]
+            self.assertIn("Update available", labels)
         finally:
             window_module.is_elevated = original_elevated
             self.window._update_actions()
