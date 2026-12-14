@@ -13,7 +13,10 @@
       "version:0.10.1+release.112",
       "steam:27315482"
     ],
-    "tested_with": []
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
   },
   "changes": [
     {
