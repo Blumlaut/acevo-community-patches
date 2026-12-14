@@ -344,6 +344,15 @@ class PayloadPatchTests(unittest.TestCase):
         self.assertEqual(self.payload(), self.original)
         self.assertEqual(hashlib.sha256(self.pkg.read_bytes()).hexdigest(), digest)
 
+    def test_replan_with_recorded_state_resolves_payload(self):
+        engine.apply_plans(
+            engine.plan_set([self.recipe], self.install, self.store.load()), self.store
+        )
+        entry = self.store.load()["patches"]["p"]
+        plan = engine.plan_recipe(self.recipe, self.install, entry)
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.hits[0].state, engine.PATCHED)
+
     def test_foreign_content_is_refused_by_sha(self):
         # same length, different content: what a game update would look like
         scrambled = bytes(byte ^ 0xFF for byte in self.original)

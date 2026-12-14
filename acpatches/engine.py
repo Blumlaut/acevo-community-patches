@@ -415,7 +415,8 @@ def _hits_from_state(plan: Plan, entry: dict) -> None:
                 if position in used:
                     continue
                 if change.container:
-                    if file_entry.get("kind") != "kspkg":
+                    expected_kind = "payload" if change.kind == "payload" else "kspkg"
+                    if file_entry.get("kind") != expected_kind:
                         continue
                     if file_entry.get("entry", "").replace("/", "\\").casefold() != (
                         change.file.replace("/", "\\").casefold()
