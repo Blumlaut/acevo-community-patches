@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "id": "walk-speed",
+  "name": "Walk mode: walk speed",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Scales how fast you walk and run while in walk mode (F9). 1.0 is the game's normal walking speed and higher values move faster. Does not affect driving or the free camera.",
+  "parameters": [
+    {
+      "id": "walk_speed",
+      "label": "Walk speed",
+      "type": "float",
+      "default": 2.0,
+      "min": 0.5,
+      "max": 4.0,
+      "step": 0.25,
+      "unit": "x",
+      "help": "Scales walking and running speed in walk mode. 1.0 is the game's normal walking speed."
+    }
+  ],
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "C5 FA 10 15 ?? ?? ?? ?? C5 F9 6E C0 C5 FA 11 7C 24 28 C4 C1 79 6E CF C5 F9 76 D9 C5 FA 10 0D ?? ?? ?? ?? C4 E3 71 4A EA 30 C5 92 59 0D ?? ?? ?? ?? C5 FA 11 4C 24 20"
+      ],
+      "write_at": 35,
+      "expect": "C4 E3 71 4A EA 30",
+      "patch": "E9 8A F9 FF FF 90",
+      "guards": [
+        "C5 FA 11 4C 24 20",
+        "C5 F8 2F F9"
+      ],
+      "guard_window": 128
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "C5 FA 10 4C 24 50 C5 FA 11 4B 34 C6 43 38 01 C5 F2 58 0D ?? ?? ?? ?? C5 FA 11 4B 20 48 8B 5C 24 60 48 8B 74 24 68 48 83 C4 40 5F C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+      ],
+      "write_at": 81,
+      "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+      "patch": [
+        "C4 E3 71 4A EA 30 C5 D2 59 2D 05 00 00 00 E9 64 06 00 00",
+        {
+          "param": "walk_speed",
+          "as": "float32le"
+        },
+        "90"
+      ],
+      "guards": [
+        "48 8B C4 48 89 58 10"
+      ],
+      "guard_window": 80
+    }
+  ]
+}
