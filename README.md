@@ -26,6 +26,9 @@ them back exactly as they were.
 There is nothing else to install. The game folder is found automatically through Steam;
 if it isn't, the app will let you point at it once and remembers it.
 
+> Windows may warn that the app is from an unrecognised publisher, because the download is
+> not code-signed. Choose **More info → Run anyway** if you are comfortable with that.
+
 ## Using it
 
 1. **Tick** the patches you want on the left.
