@@ -20,7 +20,7 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTableView,
@@ -131,6 +132,57 @@ class Task(QRunnable):
             self.signals.failed.emit(str(exc) or exc.__class__.__name__)
 
 
+class PreviewLabel(QLabel):
+    """Optional patch image, scaled to the details panel with its aspect kept."""
+
+    MAX_HEIGHT = 200
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("preview")
+        self.setAlignment(Qt.AlignCenter)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._source = QPixmap()
+        self._source_path: pathlib.Path | None = None
+        self.setVisible(False)
+
+    def set_preview(self, path: pathlib.Path | None) -> None:
+        if path is None:
+            self._source = QPixmap()
+            self._source_path = None
+            self.clear()
+            self.setVisible(False)
+            return
+        if self._source_path != path:
+            self._source = QPixmap(str(path))
+            self._source_path = path
+        if self._source.isNull():
+            self._source = QPixmap()
+            self._source_path = None
+            self.clear()
+            self.setVisible(False)
+            return
+        self.setVisible(True)
+        self._rescale()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._rescale()
+
+    def _rescale(self) -> None:
+        if self._source.isNull():
+            return
+        width = max(1, self.width() - 2)
+        self.setPixmap(
+            self._source.scaled(
+                width,
+                self.MAX_HEIGHT,
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+        )
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -216,6 +268,8 @@ class MainWindow(QMainWindow):
         self.table.selectionModel().selectionChanged.connect(self._on_selection)
         self.model.dataChanged.connect(lambda *_: self._update_actions())
 
+        self.preview = PreviewLabel()
+
         self.details = QTextBrowser()
         self.details.setOpenExternalLinks(False)
         self.details.setMinimumWidth(300)
@@ -245,6 +299,7 @@ class MainWindow(QMainWindow):
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
+        right_layout.addWidget(self.preview, 0)
         right_layout.addWidget(self.details, 1)
         right_layout.addWidget(self.params_box)
 
@@ -633,6 +688,7 @@ class MainWindow(QMainWindow):
         self._sync_buttons()
 
     def _render_details(self, rows: list[scanner.PatchRow]) -> None:
+        self.preview.set_preview(None)
         if not rows:
             self.details.setHtml(
                 "<p style='color:#8a8f98'>Select a patch to see what it changes.</p>"
@@ -651,6 +707,7 @@ class MainWindow(QMainWindow):
         if recipe is None:
             self.details.setHtml(f"<p>{html.escape(row.detail)}</p>")
             return
+        self.preview.set_preview(recipe.preview_path)
 
         parts = [
             f"<h2 style='margin:0 0 4px 0'>{html.escape(recipe.name)}</h2>",

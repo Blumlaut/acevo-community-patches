@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 SCHEMA = 1
 KINDS = ("bytes", "file", "payload")
+PREVIEW_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 
 
 class RecipeError(Exception):
@@ -161,12 +162,17 @@ class Recipe:
     game: Game = field(default_factory=Game)
     authors: list[str] = field(default_factory=list)
     description: str = ""
+    preview: str | None = None
     requires: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     changes: list[Change] = field(default_factory=list)
     parameters: list[Parameter] = field(default_factory=list)
     values: dict = field(default_factory=dict)
     schema: int = SCHEMA
+
+    @property
+    def preview_path(self) -> pathlib.Path | None:
+        return (self.directory / self.preview) if self.preview else None
 
     def parameter_map(self) -> dict[str, Parameter]:
         return {p.id: p for p in self.parameters}
@@ -326,6 +332,29 @@ def _parameters(raw, where: str) -> list[Parameter]:
             )
         )
     return out
+
+
+
+def _preview(raw, directory: pathlib.Path, where: str) -> str | None:
+    if raw is None:
+        for name in ("preview.png", "preview.jpg", "preview.jpeg", "preview.webp"):
+            if (directory / name).is_file():
+                return name
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise RecipeError(f"{where}: expected a relative image path")
+    rel = pathlib.Path(raw)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise RecipeError(f"{where}: preview must stay inside the recipe folder")
+    if rel.suffix.lower() not in PREVIEW_EXTENSIONS:
+        raise RecipeError(f"{where}: expected a PNG, JPEG or WebP image")
+    folder = directory.resolve()
+    source = (directory / rel).resolve()
+    if folder not in source.parents:
+        raise RecipeError(f"{where}: preview must stay inside the recipe folder")
+    if not source.is_file():
+        raise RecipeError(f"{where}: {raw!r} does not exist in the recipe")
+    return rel.as_posix()
 
 
 def _patch(raw, where: str, parameters: dict[str, Parameter]) -> tuple[bytes, list | None]:
@@ -568,6 +597,7 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
         description=(raw.get("description") or "").strip()
         if isinstance(raw.get("description") or "", str)
         else "",
+        preview=_preview(raw.get("preview"), path.parent, f"{path}.preview"),
         requires=_str_list(raw.get("requires"), f"{path}.requires"),
         conflicts=_str_list(raw.get("conflicts"), f"{path}.conflicts"),
         changes=changes,

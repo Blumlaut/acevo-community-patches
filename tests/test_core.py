@@ -195,6 +195,27 @@ class RecipeTests(Base):
         with self.assertRaises(recipemod.RecipeError):
             recipemod.discover(self.lib)
 
+    def test_preview_image_discovered_and_validated(self):
+        path = make_recipe(self.lib, "previewed", anchors=[ANCHOR], guards=GUARDS)
+        folder = path.parent
+        (folder / "preview.png").write_bytes(b"image")
+        recipe = recipemod.load_recipe(path)
+        self.assertEqual(recipe.preview, "preview.png")
+        self.assertEqual(recipe.preview_path, folder / "preview.png")
+
+        raw = json.loads(path.read_text())
+        (folder / "art").mkdir()
+        (folder / "art" / "shot.webp").write_bytes(b"image")
+        raw["preview"] = "art/shot.webp"
+        path.write_text(json.dumps(raw))
+        self.assertEqual(recipemod.load_recipe(path).preview, "art/shot.webp")
+
+        for bad in ("missing.png", "../preview.png", "/abs.png", "preview.gif"):
+            raw["preview"] = bad
+            path.write_text(json.dumps(raw))
+            with self.subTest(preview=bad), self.assertRaises(recipemod.RecipeError):
+                recipemod.load_recipe(path)
+
 
 class PlanTests(Base):
     def test_clean_resolution(self):

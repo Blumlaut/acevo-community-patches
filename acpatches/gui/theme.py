@@ -118,6 +118,12 @@ def _stylesheet(theme: dict) -> str:
         alternate-background-color: {theme['alt']};
     }}
     QTableView::item {{ padding: 6px 8px; }}
+    QLabel#preview {{
+        background: {theme['alt']};
+        border: 1px solid {theme['border']};
+        border-radius: 6px;
+        padding: 0;
+    }}
     QLineEdit, QComboBox {{
         border: 1px solid {theme['border']};
         border-radius: 6px;

@@ -9,6 +9,7 @@ patches/
   eifel-free-roam-boundary/
     recipe.json
     README.md                 optional, for people browsing the folder
+    preview.png               optional image shown in the app
     files/                    only needed when you replace a whole file
       wall_plane_2x2.mesh
 ```
@@ -209,6 +210,8 @@ Before sharing a patch:
 - [ ] Reverted, the game is back to normal (a Steam verify reports no changed files).
 - [ ] Applied twice in a row is a no-op, not a double patch.
 - [ ] The description says what the patch does **and what it does not do**.
+- [ ] A preview image is included if it helps explain the patch (`preview.png` beside
+      `recipe.json`, or `preview` in the recipe).
 
 ## When things refuse
 

@@ -375,6 +375,37 @@ class WindowTests(Base):
             window_module.is_elevated = original_elevated
             self.window._update_actions()
 
+    def test_preview_image_shown_for_selected_patch(self):
+        from PySide6.QtGui import QColor, QImage
+
+        folder = self.lib / "preview-patch"
+        folder.mkdir(parents=True)
+        image = QImage(64, 36, QImage.Format_ARGB32)
+        image.fill(QColor("#3b82f6"))
+        self.assertTrue(image.save(str(folder / "preview.png")))
+        recipe = self.recipe(
+            rid="preview-patch",
+            anchors=[scanner_anchor()],
+            guards=["34 01", "83 C4 28 C3"],
+        )
+        self.assertEqual(recipe.preview, "preview.png")
+        row = scanner.PatchRow(
+            recipe, scanner.KIND_APPLICABLE, values=dict(recipe.values)
+        )
+        self.window._render_details([row])
+        self.app.processEvents()
+        self.assertTrue(self.window.preview.isVisible())
+        self.assertFalse(self.window.preview.pixmap().isNull())
+
+        plain = scanner.PatchRow(self._base_recipe, scanner.KIND_APPLICABLE)
+        self.window._render_details([plain])
+        self.app.processEvents()
+        self.assertFalse(self.window.preview.isVisible())
+
+        self.window._render_details([row, plain])
+        self.app.processEvents()
+        self.assertFalse(self.window.preview.isVisible())
+
     def test_about_links_to_repository(self):
         from PySide6.QtWidgets import QMessageBox
 

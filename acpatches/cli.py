@@ -378,6 +378,7 @@ def cmd_info(args, install: Install | None) -> int:
                     "version": recipe.version,
                     "authors": recipe.authors,
                     "description": recipe.description,
+                    "preview": recipe.preview,
                     "requires": recipe.requires,
                     "conflicts": recipe.conflicts,
                     "builds": recipe.game.builds,
@@ -401,6 +402,8 @@ def cmd_info(args, install: Install | None) -> int:
     print(f"{recipe.name}  [{recipe.id} v{recipe.version}]")
     if recipe.authors:
         print(f"by {', '.join(recipe.authors)}")
+    if recipe.preview:
+        print(f"preview: {recipe.preview}")
     if recipe.game.is_generic:
         print("game version: any")
     else:

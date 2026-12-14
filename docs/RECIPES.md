@@ -7,6 +7,7 @@ patches/
   eifel-free-roam-no-respawn/
     recipe.json
     README.md          (optional, shown by nothing yet but good practice)
+    preview.png        (optional image shown in the app)
     files/...          (only for kind "file")
 ```
 
@@ -25,6 +26,7 @@ Nothing in a recipe is executed. The engine only reads it.
 | `version` | yes | the patch's own version (not the game's) |
 | `authors` | no | list of names |
 | `description` | no | what it does and what it does not do |
+| `preview` | no | optional image in the recipe folder shown in the app; defaults to `preview.png`/`.jpg`/`.jpeg`/`.webp` when present |
 | `requires` | no | patch ids that must also be applied (or already applied) |
 | `conflicts` | no | patch ids that cannot be applied together |
 | `game` | no | target executable and supported builds |
@@ -61,6 +63,16 @@ Prefer `version:` or `steam:` when a patch depends on specific game code or cont
 `"generic"` when it only depends on something stable you have anchored properly. The
 Eifel patch uses both a version and a Steam build so a re-released build of the same
 version still works.
+
+### Preview image
+
+A patch can include one optional preview image shown in the app when the patch is
+selected. Put `preview.png`, `preview.jpg`, `preview.jpeg` or `preview.webp` next to
+`recipe.json`, or point to a file explicitly with `"preview": "art/screenshot.webp"`.
+The path must stay inside the recipe folder; PNG, JPEG and WebP are accepted.
+
+Wide images work best. The app scales the image to the details panel while keeping its
+aspect ratio.
 
 ## `parameters`
 
