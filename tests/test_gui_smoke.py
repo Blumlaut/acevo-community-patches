@@ -91,6 +91,7 @@ class WindowTests(Base):
 
     def test_parameter_editor_shows_and_records_changes(self):
         import json
+        import struct
 
         from PySide6.QtWidgets import QDoubleSpinBox
 
@@ -142,6 +143,18 @@ class WindowTests(Base):
         self.app.processEvents()
         self.assertEqual(self.window._param_values["param"]["value"], 2.25)
         self.assertFalse(self.window.params_notice.isVisible())
+
+        # Switching selection must not discard the value; applying another
+        # patch and then clicking this one should still use 2.25.
+        other = scanner.PatchRow(None, scanner.KIND_APPLICABLE)
+        self.window._render_parameters([other])
+        self.assertTrue(self.window.params_box.isHidden())
+        self.window._render_parameters([row])
+        fields = self.window.params_host.findChildren(QDoubleSpinBox)
+        self.assertAlmostEqual(fields[0].value(), 2.25)
+        resolved = self.window._recipe_with_values(row)
+        self.assertEqual(resolved.values, {"value": 2.25})
+        self.assertEqual(resolved.changes[0].patch, struct.pack("<f", 2.25))
 
     def test_checkbox_toggle_via_model(self):
         result = scanner.scan(self.lib, self.window._install(), None)

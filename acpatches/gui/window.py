@@ -627,16 +627,19 @@ class MainWindow(QMainWindow):
                 field.setToolTip(parameter.help)
             field.setKeyboardTracking(False)
             field.valueChanged.connect(
-                lambda changed, pid=parameter.id: self._on_param_changed(pid, changed)
+                lambda changed, pid=parameter.id, patch_id=row.id: self._on_param_changed(
+                    patch_id, pid, changed
+                )
             )
             self.params_form.addRow(QLabel(parameter.label), field)
         self.params_box.setVisible(True)
         self._update_param_notice()
 
-    def _on_param_changed(self, param_id: str, value) -> None:
-        if self._param_row is None:
-            return
-        self._param_values.setdefault(self._param_row.id, {})[param_id] = value
+    def _on_param_changed(self, patch_id: str, param_id: str, value) -> None:
+        # Capture the patch id in the signal connection, not from the current
+        # selection: a spinbox can lose focus because the user clicked another
+        # patch, and that must still store the value on the patch it belongs to.
+        self._param_values.setdefault(patch_id, {})[param_id] = value
         self._update_param_notice()
 
     def _update_param_notice(self) -> None:
@@ -687,6 +690,18 @@ class MainWindow(QMainWindow):
         message.exec()
         return message.clickedButton() is confirm
 
+    def _recipe_with_values(self, row: scanner.PatchRow):
+        """Return the row's recipe with its current option values resolved."""
+        recipe = row.recipe
+        if recipe is None or not recipe.parameters:
+            return recipe
+        values = self._param_values.get(row.id, {})
+        values = {
+            parameter.id: values.get(parameter.id, parameter.default)
+            for parameter in recipe.parameters
+        }
+        return recipe.with_values(values)
+
     def _apply(self) -> None:
         rows = [row for row in self._checked_rows() if row.actionable]
         if not rows:
@@ -706,14 +721,8 @@ class MainWindow(QMainWindow):
         store = self._store(install)
         recipes = []
         for row in rows:
-            recipe = row.recipe
-            values = self._param_values.get(row.id, {})
+            recipe = self._recipe_with_values(row)
             if recipe.parameters:
-                values = {
-                    parameter.id: values.get(parameter.id, parameter.default)
-                    for parameter in recipe.parameters
-                }
-                recipe = recipe.with_values(values)
                 notes.append(
                     f"{recipe.name}: "
                     + ", ".join(
