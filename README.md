@@ -16,7 +16,7 @@ them back exactly as they were.
 ## Download and run
 
 1. Download the latest release:
-   **[ACEVO-Community-Patches.zip](https://github.com/Blumlaut/acevo-community-patches/releases/latest)**
+   **[ACEVO-Community-Patches-win64.zip](https://github.com/Blumlaut/acevo-community-patches/releases/latest/download/ACEVO-Community-Patches-win64.zip)**
 2. Unzip it anywhere you like — for example your Desktop. (Don't put it in the game
    folder.)
 3. Open **`ACEVO-Community-Patches.exe`**.

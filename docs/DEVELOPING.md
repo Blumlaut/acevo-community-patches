@@ -90,7 +90,9 @@ so a frozen build finds its own library.
 3. Build the zip, then create the release and attach it:
 
 ```bash
-gh release create vX.Y.Z dist/ACEVO-Community-Patches-vX.Y.Z-win64.zip \
+# keep the asset name stable so releases/latest/download/<name> keeps working
+cp dist/ACEVO-Community-Patches-vX.Y.Z-win64.zip dist/ACEVO-Community-Patches-win64.zip
+gh release create vX.Y.Z dist/ACEVO-Community-Patches-win64.zip \
   --title "..." --notes-file notes.md
 ```
 
