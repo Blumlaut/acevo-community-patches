@@ -51,7 +51,8 @@ Each change is exactly one of two kinds.
 
 | field | required | meaning |
 | --- | --- | --- |
-| `file` | yes | path relative to the game folder |
+| `file` | yes | path relative to the game folder, or the entry path when `container` is set |
+| `container` | no | a `.kspkg` holding `file`; the edit happens inside the package |
 | `region` | no | PE section to scan (`.text` for code); omit to scan the whole file |
 | `anchors` | one locator | hex patterns with `??` wildcards; the site is `match + write_at` |
 | `offset` | one locator | absolute file offset |
@@ -74,6 +75,42 @@ Matching has no tolerance for guesswork:
 - one clean candidate → appliable; more than one → `ambiguous`; none → `not_found`.
 
 Both refusals leave the file untouched.
+
+#### Editing inside a package
+
+Set `container` and `file` becomes the entry path inside that package:
+
+```json
+{
+  "kind": "bytes",
+  "container": "content.kspkg",
+  "file": "content\\tracks\\eifel\\wall.mesh",
+  "anchors": ["...", "..."],
+  "write_at": 0,
+  "expect": "...",
+  "patch": "..."
+}
+```
+
+The engine opens the package, decodes the entry payload (entries may be XOR-ciphered
+with the package key — the engine follows the entry's own flag), finds the site in the
+*plaintext*, edits it, and writes the payload back in place. Consequences worth knowing:
+
+- Payloads are not compressed, so a same-length edit needs no table change: the file
+  table is never touched, and offsets stay valid.
+- `region` and `rva` are rejected inside a container (there is no PE image to map).
+- `offset`, if used, is relative to the entry payload.
+- Revert restores the recorded original bytes into the same entry and rewrites the
+  payload; a test asserts the whole package file hashes back to its pre-patch digest.
+- A changed payload length is refused rather than shifted. Adding or removing entries is
+  not supported.
+
+To find the entry you want:
+
+```bash
+acpatches pkg list --filter eifel            # what is in the package
+acpatches pkg extract "system\camerasettings.camerasettings" --out camerasettings.bin
+```
 
 ### `kind: "file"`
 
@@ -135,3 +172,5 @@ revert.
 | `already patched (no backup recorded by this tool)` | another tool applied this; this tool cannot revert it |
 | `changed by something else since we patched it` | Steam update or third-party edit; revert is refused |
 | `overlaps patch X at 0x…` | two selected patches write the same bytes |
+| `… is not in content.kspkg` | the entry path is wrong (check `acpatches pkg list --filter …`) |
+| `refusing to change payload length` | the patch does not preserve the entry size |

@@ -17,7 +17,7 @@ import datetime
 import hashlib
 import pathlib
 
-from . import patterns, pe as pemod
+from . import kspkg, patterns, pe as pemod
 from .recipe import Change, Recipe
 from .store import Store
 from .target import Install
@@ -56,18 +56,48 @@ def _guards_ok(data: bytes, offset: int, change: Change) -> bool:
 class Hit:
     """One change, resolved against one file on disk."""
 
-    __slots__ = ("index", "change", "path", "offset", "state", "detail")
+    __slots__ = (
+        "index",
+        "change",
+        "path",
+        "offset",
+        "state",
+        "detail",
+        "container",
+        "entry_path",
+    )
 
-    def __init__(self, index, change, path, offset, state, detail=""):
+    def __init__(
+        self, index, change, path, offset, state, detail="", container=None, entry_path=None
+    ):
         self.index = index
         self.change = change
         self.path = path
         self.offset = offset
         self.state = state
         self.detail = detail
+        self.container = container
+        self.entry_path = entry_path
 
     def __repr__(self):  # pragma: no cover - debugging aid
         return f"<Hit {self.path.name}@{self.offset} {self.state}>"
+
+
+def _package_path(game_dir, container: str) -> pathlib.Path:
+    return pathlib.Path(game_dir) / container
+
+
+def _read_container(game_dir, container: str, entry_path: str) -> tuple[bytes, str]:
+    """Read a payload out of a package; returns (plaintext, resolved entry path)."""
+    with kspkg.KsPkg(str(_package_path(game_dir, container))) as package:
+        entry = package.require(entry_path)
+        return package.read_payload(entry), entry.path
+
+
+def _write_container(game_dir, container: str, entry_path: str, payload: bytes) -> None:
+    with kspkg.KsPkg(str(_package_path(game_dir, container))) as package:
+        entry = package.require(entry_path)
+        package.write_payload(entry, payload)
 
 
 class Plan:
@@ -225,6 +255,39 @@ def plan_recipe(recipe: Recipe, install: Install, state_entry: dict | None = Non
     images: dict[pathlib.Path, pemod.PE64 | None] = {}
 
     for index, change in enumerate(recipe.changes):
+        if change.kind == "bytes" and change.container:
+            try:
+                package = install.path_of(change.container)
+            except Exception as exc:
+                plan.errors.append(f"{change.container}: {exc}")
+                continue
+            if not package.is_file():
+                plan.errors.append(f"{change.container}: package not found")
+                continue
+            try:
+                payload, entry_path = _read_container(
+                    install.directory, change.container, change.file
+                )
+            except kspkg.KsPkgError as exc:
+                plan.errors.append(f"{change.container}: {exc}")
+                continue
+            offset, state, detail = _locate_bytes(change, payload, None)
+            plan.hits.append(
+                Hit(
+                    index,
+                    change,
+                    package,
+                    offset,
+                    state,
+                    detail,
+                    change.container,
+                    entry_path,
+                )
+            )
+            if state in (NOT_FOUND, AMBIGUOUS):
+                plan.errors.append(f"{change.file} inside {change.container}: {detail}")
+            continue
+
         relative = change.file if change.kind == "bytes" else (change.target or change.file)
         try:
             path = install.path_of(relative)
@@ -287,19 +350,32 @@ def _hits_from_state(plan: Plan, entry: dict) -> None:
     try:
         used: set[int] = set()
         for index, change in enumerate(plan.recipe.changes):
-            relative = (
-                change.file if change.kind == "bytes" else (change.target or change.file)
-            )
+            if change.container:
+                relative = change.container
+            elif change.kind == "bytes":
+                relative = change.file
+            else:
+                relative = change.target or change.file
             path = plan.install.path_of(relative)
             match_position = None
             for position, file_entry in enumerate(recorded):
                 if position in used:
                     continue
-                if pathlib.Path(file_entry.get("path", "")).as_posix().lower().endswith(
+                if change.container:
+                    if file_entry.get("kind") != "kspkg":
+                        continue
+                    if file_entry.get("entry", "").replace("/", "\\").casefold() != (
+                        change.file.replace("/", "\\").casefold()
+                    ):
+                        continue
+                elif not pathlib.Path(
+                    file_entry.get("path", "")
+                ).as_posix().lower().endswith(
                     pathlib.PurePath(relative).as_posix().lower()
                 ):
-                    match_position = position
-                    break
+                    continue
+                match_position = position
+                break
             if match_position is None:
                 plan.hits.append(
                     Hit(index, change, path, None, NOT_FOUND, "no recorded state for this change")
@@ -312,7 +388,19 @@ def _hits_from_state(plan: Plan, entry: dict) -> None:
                 plan.hits.append(Hit(index, change, path, None, NOT_FOUND, "file is missing"))
                 plan.errors.append(f"{relative}: file is missing")
                 continue
-            data = path.read_bytes()
+            if change.container:
+                try:
+                    data, _ = _read_container(
+                        plan.install.directory, change.container, change.file
+                    )
+                except (OSError, kspkg.KsPkgError) as exc:
+                    plan.hits.append(
+                        Hit(index, change, path, None, NOT_FOUND, f"cannot read ({exc})")
+                    )
+                    plan.errors.append(f"{relative}: cannot read ({exc})")
+                    continue
+            else:
+                data = path.read_bytes()
             if change.kind == "bytes":
                 change_entry = (file_entry.get("changes") or [{}])[0]
                 offset = int(change_entry.get("offset", 0))
@@ -329,7 +417,18 @@ def _hits_from_state(plan: Plan, entry: dict) -> None:
                         f"{relative}@0x{offset:x}: changed by something else since we "
                         "patched it (Steam update or another tool)"
                     )
-                plan.hits.append(Hit(index, change, path, offset, state))
+                plan.hits.append(
+                    Hit(
+                        index,
+                        change,
+                        path,
+                        offset,
+                        state,
+                        "",
+                        change.container,
+                        file_entry.get("entry"),
+                    )
+                )
             else:
                 current_sha = _sha(data)
                 if current_sha == file_entry.get("sha256_after"):
@@ -457,6 +556,36 @@ def apply_plans(
             hit = next((h for h in plan.hits if h.index == index), None)
             if hit is None or hit.state != CLEAN:
                 continue
+
+            if change.kind == "bytes" and change.container:
+                payload, entry_path = _read_container(
+                    store.game_dir, change.container or "", change.file
+                )
+                offset = hit.offset
+                original = payload[offset : offset + len(change.patch)]
+                patched = bytearray(payload)
+                patched[offset : offset + len(change.patch)] = change.patch
+                patched = bytes(patched)
+                entry_files.append(
+                    {
+                        "kind": "kspkg",
+                        "path": change.container,
+                        "entry": entry_path,
+                        "entry_sha256_before": _sha(payload),
+                        "entry_sha256_after": _sha(patched),
+                        "changes": [
+                            {
+                                "offset": offset,
+                                "length": len(change.patch),
+                                "orig": original.hex(),
+                                "patch": change.patch.hex(),
+                            }
+                        ],
+                    }
+                )
+                payloads[len(entry_files) - 1] = patched
+                continue
+
             data = hit.path.read_bytes()
             relative = str(hit.path.relative_to(store.game_dir))
 
@@ -514,12 +643,16 @@ def apply_plans(
                             handle.write(bytes.fromhex(change["patch"]))
                         handle.flush()
                         os_fsync(handle)
+                elif entry["kind"] == "kspkg":
+                    _write_container(
+                        store.game_dir, entry["path"], entry["entry"], payloads[position]
+                    )
                 else:
                     with open(path, "wb") as handle:
                         handle.write(payloads[position])
                         handle.flush()
                         os_fsync(handle)
-        except OSError as exc:
+        except (OSError, kspkg.KsPkgError) as exc:
             _rollback(store, state, recipe.id)
             results.append(
                 {
@@ -565,6 +698,19 @@ def install_build(store: Store) -> dict:
 
 def _verify_entry_files(store: Store, entry_files: list[dict]) -> str:
     for entry in entry_files:
+        if entry["kind"] == "kspkg":
+            try:
+                payload, _ = _read_container(store.game_dir, entry["path"], entry["entry"])
+            except (OSError, kspkg.KsPkgError) as exc:
+                return f"cannot re-read {entry['entry']} ({exc})"
+            for change in entry["changes"]:
+                got = payload[change["offset"] : change["offset"] + change["length"]]
+                if got != bytes.fromhex(change["patch"]):
+                    return (
+                        f"{entry['entry']} in {entry['path']}: bytes at "
+                        f"0x{change['offset']:x} did not stick"
+                    )
+            continue
         path = pathlib.Path(store.game_dir) / entry["path"]
         try:
             data = path.read_bytes()
@@ -597,13 +743,24 @@ def _rollback(store: Store, state: dict, patch_id: str) -> None:
                         f.write(bytes.fromhex(change["orig"]))
                     f.flush()
                     os_fsync(f)
+            elif file_entry["kind"] == "kspkg":
+                payload, _ = _read_container(
+                    store.game_dir, file_entry["path"], file_entry["entry"]
+                )
+                edited = bytearray(payload)
+                for change in file_entry["changes"]:
+                    offset = change["offset"]
+                    edited[offset : offset + change["length"]] = bytes.fromhex(change["orig"])
+                _write_container(
+                    store.game_dir, file_entry["path"], file_entry["entry"], bytes(edited)
+                )
             else:
                 payload = store.read_backup(file_entry["backup"])
                 with open(path, "wb") as f:
                     f.write(payload)
                     f.flush()
                     os_fsync(f)
-        except OSError:
+        except (OSError, kspkg.KsPkgError):
             pass
     state["patches"].pop(patch_id, None)
     store.save(state)
@@ -623,9 +780,35 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
 
     drift: list[str] = []
     payloads: list[tuple[pathlib.Path, bytes]] = []
+    container_writes: list[tuple[str, str, bytes]] = []
 
     for file_entry in entry.get("files", []):
         path = pathlib.Path(store.game_dir) / file_entry["path"]
+        if file_entry["kind"] == "kspkg":
+            try:
+                payload, _ = _read_container(
+                    store.game_dir, file_entry["path"], file_entry["entry"]
+                )
+            except (OSError, kspkg.KsPkgError) as exc:
+                drift.append(f"{file_entry['entry']}: cannot read ({exc})")
+                continue
+            edited = bytearray(payload)
+            for change in file_entry["changes"]:
+                offset = change["offset"]
+                length = change["length"]
+                current = payload[offset : offset + length]
+                if current == bytes.fromhex(change["orig"]) and not force:
+                    continue  # already reverted
+                if current != bytes.fromhex(change["patch"]):
+                    drift.append(
+                        f"{file_entry['entry']}@0x{offset:x} was changed by something else"
+                    )
+                    continue
+                edited[offset : offset + length] = bytes.fromhex(change["orig"])
+            container_writes.append(
+                (file_entry["path"], file_entry["entry"], bytes(edited))
+            )
+            continue
         if file_entry["kind"] == "bytes":
             data = path.read_bytes()
             for change in file_entry["changes"]:
@@ -668,6 +851,8 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
             f.write(data)
             f.flush()
             os_fsync(f)
+    for container, entry_path, data in container_writes:
+        _write_container(store.game_dir, container, entry_path, data)
 
     state["patches"].pop(patch_id, None)
     store.save(state)
@@ -697,6 +882,19 @@ def _status_from_entry(store: Store, patch_id: str, entry: dict) -> dict:
     intact = True
     missing = []
     for file_entry in entry.get("files", []):
+        if file_entry["kind"] == "kspkg":
+            try:
+                payload, _ = _read_container(
+                    store.game_dir, file_entry["path"], file_entry["entry"]
+                )
+            except (OSError, kspkg.KsPkgError):
+                missing.append(f"{file_entry['entry']} (unreadable)")
+                continue
+            for change in file_entry["changes"]:
+                got = payload[change["offset"] : change["offset"] + change["length"]]
+                if got != bytes.fromhex(change["patch"]):
+                    intact = False
+            continue
         path = pathlib.Path(store.game_dir) / file_entry["path"]
         if not path.is_file():
             missing.append(file_entry["path"])

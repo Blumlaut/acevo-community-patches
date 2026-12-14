@@ -11,7 +11,7 @@ import json
 import pathlib
 import sys
 
-from . import engine, recipe as recipes_mod
+from . import engine, kspkg, recipe as recipes_mod
 from .recipe import Recipe, RecipeError
 from .store import Store
 from .target import Install, TargetError, is_admin, is_running
@@ -233,6 +233,59 @@ def cmd_status(args, install: Install | None) -> int:
     return 0
 
 
+def cmd_pkg(args, install: Install | None) -> int:
+    """Inspect a package: what is in it, and what a single entry contains."""
+    if install is not None:
+        package = install.path_of(args.package)
+    else:
+        package = pathlib.Path(args.package)
+    with kspkg.KsPkg(str(package)) as pkg:
+        if args.pkg_action == "extract":
+            entry = pkg.require(args.entry)
+            payload = pkg.read_payload(entry)
+            if args.out:
+                pathlib.Path(args.out).write_bytes(payload)
+                print(f"wrote {len(payload)} bytes to {args.out}")
+            else:
+                sys.stdout.buffer.write(payload)
+            return 0
+
+        entries = pkg.entries
+        if args.filter:
+            needle = args.filter.casefold()
+            entries = [e for e in entries if needle in e.path.casefold()]
+        if args.limit:
+            entries = entries[: args.limit]
+        if args.json:
+            print(
+                json.dumps(
+                    [
+                        {
+                            "path": e.path,
+                            "size": e.size,
+                            "offset": e.offset,
+                            "ciphered": e.is_ciphered,
+                            "directory": e.is_directory,
+                        }
+                        for e in entries
+                    ],
+                    indent=2,
+                )
+            )
+            return 0
+        if not entries:
+            print("no matching entries")
+            return 0
+        rows = [
+            [e.path, f"0x{e.size:x}", "xor" if e.is_ciphered else "-"]
+            for e in entries
+            if not e.is_directory
+        ]
+        print(f"{len(pkg.entries)} entries in {pathlib.Path(package).name}; showing {len(rows)}")
+        print(_table(rows, ["path", "size", "payload"]))
+    return 0
+
+
 def cmd_info(args, install: Install | None) -> int:
     recipe = load_selection([args.targets[0]], args.patch_dir)[0]
     if args.json:
@@ -335,6 +388,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status", help="what is applied, and is it intact")
     p.add_argument("targets", nargs="*")
 
+    p = sub.add_parser("pkg", help="inspect a .kspkg (list, filter, extract)")
+    p.add_argument("pkg_action", choices=["list", "extract"])
+    p.add_argument("--package", default="content.kspkg", help="package path")
+    p.add_argument("--filter", help="only entries containing this text")
+    p.add_argument("--limit", type=int, default=0)
+    p.add_argument("entry", nargs="?", help="entry path, for extract")
+    p.add_argument("--out", help="write the extracted payload here")
+
     p = sub.add_parser("info", help="show what a patch changes")
     p.add_argument("targets", nargs="+")
 
@@ -347,6 +408,7 @@ COMMANDS = {
     "plan": cmd_plan,
     "apply": cmd_apply,
     "revert": cmd_revert,
+    "pkg": cmd_pkg,
     "status": cmd_status,
     "info": cmd_info,
 }

@@ -5,11 +5,12 @@ JSON: which bytes change, how to find them, and what must be there first. Nothin
 executed from a recipe, every write is backed by the original bytes recorded before it
 happened, and a revert refuses to run over bytes it did not write.
 
-> **Status: v0.1.0.** The engine and CLI are complete and tested (26 tests, including
-> read-only checks against a real installation). The patch library currently holds one
-> recipe, ported from
+> **Status: v0.2.0.** The engine and CLI are complete and tested (40 tests, including
+> read-only checks against a real installation and a real 105 GB content package). A
+> patch can edit any file in the game folder, or **a specific file inside
+> `content.kspkg`**. The patch library holds one recipe, ported from
 > [acevo-eifel-boundarybreak](https://github.com/Blumlaut/acevo-eifel-boundarybreak).
-> A GUI and content-package (`.kspkg`) patches are the next steps.
+> A GUI and a distributed recipe index are the next steps.
 
 ## Why a patcher instead of a script loader
 
@@ -33,6 +34,10 @@ python -m acpatches.cli apply eifel-free-roam-no-respawn --dry-run
 python -m acpatches.cli apply eifel-free-roam-no-respawn      # elevated, game closed
 python -m acpatches.cli status
 python -m acpatches.cli revert --all
+
+# inspecting a package while writing a patch
+python -m acpatches.cli pkg list --filter eifel
+python -m acpatches.cli pkg extract "system\\camerasettings.camerasettings" --out out.bin
 ```
 
 `pip install -e .` gives you an `acpatches` command instead.
@@ -51,6 +56,7 @@ Exit codes: `0` success, `1` refused or failed, `2` usage error. Every command t
 | Refuse to revert bytes that no longer match what we wrote | Steam updates and other tools move on; restoring blind would corrupt |
 | Detect a patch applied by another tool, and refuse to double-apply | your exe may already be patched — that is normal, not an error |
 | Refuse overlapping patches in one selection | two patches on one byte is a support nightmare |
+| Inside a package, edit the payload in place and never rewrite the file table | offsets and ciphered payloads stay valid, so a revert is exact |
 | Refuse to run while the game is running, and refuse to write to Program Files unelevated | Windows keeps the image locked; the folder is protected |
 | Recipes are data; nothing in them is executed | a patch library is a reviewable artefact, not a plugin ecosystem |
 
@@ -93,9 +99,12 @@ against an unpatched install, and check that it resolves to exactly one site.
 
 ## Limits, stated plainly
 
-- Two change kinds today: `bytes` (byte edits) and `file` (whole-file replacement).
-  Editing entries inside `content.kspkg` is the next kind; it is not supported yet, so
-  content-only patches cannot be expressed.
+- Two change kinds: `bytes` (byte edits, in a plain file or in a package entry) and
+  `file` (whole-file replacement for small files). Entries cannot be added or removed,
+  and edits must preserve the payload length — payloads are not compressed, so this is
+  almost never a restriction.
+- `content.kspkg` is 105 GB: writes are verified by re-reading the entry and comparing
+  the payload digest, not by hashing the whole package.
 - A patch that stores no backup cannot be undone by this tool — it detects that state
   and says so instead of pretending.
 - No signing or trust chain yet. Recipes are plain JSON reviewed in pull requests; the
@@ -105,11 +114,12 @@ against an unpatched install, and check that it resolves to exactly one site.
 ## Development
 
 ```bash
-python -m unittest discover -s tests       # 26 tests; game-specific ones skip if absent
+python -m unittest discover -s tests       # 40 tests; game-specific ones skip if absent
 ```
 
 Layout: `acpatches/pe.py` (PE32+ mapping), `patterns.py` (hex/`??` scanning),
-`recipe.py` (schema and validation), `engine.py` (resolve/apply/revert/status),
-`store.py` (state and backups), `cli.py`, `target.py` (Steam detection, build identity).
+`kspkg.py` (package reader/writer), `recipe.py` (schema and validation),
+`engine.py` (resolve/apply/revert/status), `store.py` (state and backups), `cli.py`,
+`target.py` (Steam detection, build identity).
 
 MIT licensed.

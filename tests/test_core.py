@@ -368,6 +368,50 @@ class StoreTests(Base):
             self.store.load()
 
 
+class ArbitraryFileTests(Base):
+    """`bytes` changes are not special-cased for the executable."""
+
+    def test_plain_text_file_round_trip(self):
+        target = self.game / "system" / "settings.ini"
+        target.parent.mkdir()
+        target.write_bytes(b"max_distance = 120\n")
+        folder = self.lib / "ini-patch"
+        folder.mkdir()
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "ini-patch",
+                    "name": "ini patch",
+                    "version": "1.0.0",
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "file": "system/settings.ini",
+                            "anchors": ["6D 61 78 5F 64 69 73 74 61 6E 63 65 20 3D 20"],
+                            "write_at": 15,
+                            "expect": "31 32 30",
+                            "patch": "32 34 30",
+                        }
+                    ],
+                }
+            )
+        )
+        recipe = recipemod.load_recipe(folder / "recipe.json")
+        plan = engine.plan_recipe(recipe, self.install)
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        self.assertEqual(target.read_bytes(), b"max_distance = 240\n")
+        self.assertEqual(engine.revert_patch(self.store, "ini-patch")["status"], "reverted")
+        self.assertEqual(target.read_bytes(), b"max_distance = 120\n")
+
+    def test_missing_target_file_is_refused(self):
+        recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS, target_file="nope.bin")
+        plan = engine.plan_recipe(recipe, self.install)
+        self.assertFalse(plan.ok)
+        self.assertIn("not found", plan.errors[0])
+
+
 class RealExecutableTests(unittest.TestCase):
     """Read-only checks against the real game, when it is installed."""
 

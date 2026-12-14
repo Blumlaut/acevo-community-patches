@@ -22,6 +22,7 @@ class RecipeError(Exception):
 class Change:
     kind: str
     file: str
+    container: str | None = None  # optional .kspkg holding `file`
     # kind == "bytes"
     offset: int | None = None
     rva: int | None = None
@@ -117,6 +118,15 @@ def _change(raw: dict, index: int, directory: pathlib.Path) -> Change:
             expect=_hex(raw.get("expect"), f"{where}.expect"),
             patch=_hex(raw.get("patch"), f"{where}.patch"),
         )
+        container = raw.get("container")
+        if container is not None:
+            if not isinstance(container, str) or not container:
+                raise RecipeError(f"{where}.container: expected a package path")
+            if "rva" in raw:
+                raise RecipeError(f"{where}: rva cannot be used inside a container")
+            if "region" in raw:
+                raise RecipeError(f"{where}: region cannot be used inside a container")
+            change.container = container
         if "offset" in raw:
             change.offset = _int(raw["offset"], f"{where}.offset")
         if "rva" in raw:
