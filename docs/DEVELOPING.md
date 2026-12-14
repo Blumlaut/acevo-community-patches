@@ -83,6 +83,13 @@ every launch unpacks to a temp directory.
 The app looks for `patches` inside `_internal`, next to the executable, or in its bundle,
 so a frozen build finds its own library.
 
+## Signing
+
+Signing needs a certificate, which this project does not currently have. The plumbing is
+ready: `tools/sign.ps1` signs with `signtool` (store thumbprint or PFX) and verifies the
+result. Build, then sign, then zip. Options, costs and CI wiring:
+[SIGNING.md](SIGNING.md).
+
 ## Releasing
 
 1. Bump `version` in `pyproject.toml` and the status line in `README.md`.
