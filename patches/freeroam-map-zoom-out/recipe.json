@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "freeroam-map-zoom-out",
+  "name": "Free roam map: zoom out further",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Lets the free-roam map zoom out further than the default limit so more of the map fits on screen. Only the free-roam map is changed; the spawn-selection map and the minimap keep their original zoom limits.",
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "container": "content.kspkg",
+      "file": "uiresources\\js\\components.js",
+      "anchors": [
+        "63 75 72 72 65 6E 74 53 63 61 6C 65 20 3D 20 31 3B 0D 0A 20 20 20 20 20 20 20 20 6D 69 6E 53 63 61 6C 65 20 3D 20 30 2E 37 35 3B 0D 0A 20 20 20 20 20 20 20 20 6D 69 6E 4D 61 72 6B 65 72 53 63 61 6C 65 20 3D 20 30 2E 35 3B 0D 0A 20 20 20 20 20 20 20 20 6D 61 72 6B 65 72 43 68 61 6E 67 65 53 63 61 6C 65 54 72 65 73 68 6F 6C 64 20 3D 20 33 2E 30 3B 0D 0A 20 20 20 20 20 20 20 20 6D 61 78 53 63 61 6C 65 20 3D 20"
+      ],
+      "write_at": 137,
+      "expect": "34 2E 30",
+      "patch": "38 2E 30",
+      "guards": [
+        "23 69 6E 74 65 72 6E 61 6C 5F 6D 6F 75 73 65 57 68 65 65 6C 48 61 6E 64 6C 65 72 3B 0D 0A 0D 0A 20 20 20 20 20 20 20 20 5F 6C 61 73 74 4E 61 76 69 67 61 74 69 6F 6E 50 6F 69 47 75 69 64 20 3D 20 30 3B"
+      ],
+      "guard_window": 1024
+    }
+  ]
+}
