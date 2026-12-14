@@ -55,6 +55,19 @@ When adding an engine behaviour, add the failure case: an ambiguous match, a for
 edit, an overlapping selection, a length-changing payload. Happy-path tests do not catch
 the bugs that matter here.
 
+## Running the app from the checkout
+
+No build needed: the window runs straight from the source tree.
+
+```bat
+run.bat                       :: double-clickable; passes arguments through
+python -m acpatches.gui       :: same thing from a terminal
+```
+
+`run.bat` keeps the console open if the app exits with an error, so a failure does not
+disappear silently. When it asks for administrator rights it relaunches itself elevated
+from the checkout.
+
 ## Running the app without a display
 
 ```bash
