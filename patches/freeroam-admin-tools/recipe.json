@@ -2,11 +2,11 @@
   "schema": 1,
   "id": "freeroam-admin-tools",
   "name": "Free roam map: admin tools",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "authors": [
     "Blumlaut"
   ],
-  "description": "Adds an Admin menu to each player in the Players tab of the free-roam map for server admins. Supports kicking, banning, muting, sending to pits, disqualifying, ballast, restrictor and time penalties, all sent through the game's chat commands for that player's car number.",
+  "description": "Adds an Admin menu to each player in the Players tab of the free-roam map for server admins. Supports kicking, banning, muting, sending to pits and disqualifying through the game's chat commands for that player's car number.",
   "requires": [
     "prefer-loose-overrides"
   ],

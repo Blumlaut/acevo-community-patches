@@ -9,9 +9,6 @@ for that player's car number:
 - Mute / Unmute
 - Send to pits
 - Disqualify
-- Ballast (kg)
-- Restrictor (%)
-- Add / remove time penalty (seconds)
 
 This patch needs **Core: Loose file support** first. It does not replace the
 game's UI script, so the driver-number and map-zoom patches keep working.

@@ -6,39 +6,58 @@
     const MENU_CLASS = "acevo-admin-menu";
     const ITEM_CLASS = "acevo-admin-item";
     const DIALOG_CLASS = "acevo-admin-dialog";
+    const UI_FONT = "rajdhani,sans-serif";
     const BUTTON_STYLE = [
         "pointer-events:auto",
         "cursor:pointer",
         "margin-left:auto",
         "align-self:center",
-        "padding:0.35rem 0.8rem",
-        "border-radius:0.4rem",
-        "background:#1f5fa8",
+        "display:flex",
+        "align-items:center",
+        "padding:0.35rem 0.65rem",
+        "border-radius:0.2rem",
+        "background:rgba(21,23,23,0.9)",
         "color:#ffffff",
-        "font-size:0.8em",
+        "border:1px solid rgba(255,255,255,0.22)",
+        "font-family:" + UI_FONT,
+        "font-size:0.8rem",
         "font-weight:600",
-        "line-height:1.2",
+        "letter-spacing:0.06em",
+        "line-height:1",
         "white-space:nowrap",
-        "border:1px solid rgba(255,255,255,0.25)",
+        "text-transform:uppercase",
+        "user-select:none",
+    ].join(";");
+    const BUTTON_OPEN_STYLE = [
+        "pointer-events:auto",
+        "cursor:pointer",
+        "margin-left:auto",
+        "align-self:center",
+        "display:flex",
+        "align-items:center",
+        "padding:0.35rem 0.65rem",
+        "border-radius:0.2rem",
+        "background:#ffffff",
+        "color:#111111",
+        "border:1px solid #ffffff",
+        "font-family:" + UI_FONT,
+        "font-size:0.8rem",
+        "font-weight:600",
+        "letter-spacing:0.06em",
+        "line-height:1",
+        "white-space:nowrap",
+        "text-transform:uppercase",
         "user-select:none",
     ].join(";");
 
     const ACTIONS = [
-        {id: "kick", label: "Kick", command: "kick", danger: true},
-        {id: "ban", label: "Ban permanently", command: "ban", danger: true,
+        {id: "kick", label: "Kick", command: "kick"},
+        {id: "ban", label: "Ban permanently", command: "ban",
             confirm: "Ban this player permanently?"},
         {id: "mute", label: "Mute", command: "mute", separator: true},
         {id: "unmute", label: "Unmute", command: "unmute"},
         {id: "to_pit", label: "Send to pits", command: "to_pit", separator: true},
-        {id: "disq", label: "Disqualify", command: "disq", danger: true},
-        {id: "ballast", label: "Ballast…", command: "ballast", separator: true,
-            input: {title: "Ballast", unit: "kg", placeholder: "e.g. 20"}},
-        {id: "restrictor", label: "Restrictor…", command: "restrictor",
-            input: {title: "Restrictor", unit: "%", placeholder: "e.g. 10", min: 0, max: 100}},
-        {id: "add_penalty", label: "Add time penalty…", command: "add_penalty",
-            input: {title: "Time penalty", unit: "seconds", placeholder: "e.g. 5"}},
-        {id: "del_penalty", label: "Remove time penalty…", command: "del_penalty",
-            input: {title: "Time penalty", unit: "seconds", placeholder: "e.g. 5"}},
+        {id: "disq", label: "Disqualify", command: "disq"},
     ];
 
     const handledEvents = typeof WeakSet !== "undefined" ? new WeakSet() : null;
@@ -121,18 +140,21 @@
         log("UI bridge unavailable");
     }
 
-    function sendCommand(action, carNumber, extra) {
-        let message = "\\" + action.command + " " + carNumber;
-        if (extra !== undefined && extra !== null && String(extra).length) {
-            message += " " + String(extra);
-        }
-        sendChat(message);
+    function sendCommand(action, carNumber) {
+        sendChat("\\" + action.command + " " + carNumber);
+    }
+
+    function setButtonOpen(button, open) {
+        if (!button) return;
+        button.setAttribute("style", open ? BUTTON_OPEN_STYLE : BUTTON_STYLE);
+        button.style.pointerEvents = "auto";
     }
 
     function closeMenu() {
         if (activeMenu && activeMenu.menu && activeMenu.menu.parentNode) {
             activeMenu.menu.parentNode.removeChild(activeMenu.menu);
         }
+        if (activeMenu && activeMenu.button) setButtonOpen(activeMenu.button, false);
         activeMenu = null;
     }
 
@@ -150,21 +172,15 @@
         if (event.stopImmediatePropagation) event.stopImmediatePropagation();
     }
 
-    function createButton(label, danger) {
+    function makeAdminButton() {
         const button = document.createElement("div");
-        button.className = BUTTON_CLASS + "-action";
+        button.className = BUTTON_CLASS + " focusable";
         button.setAttribute("role", "button");
-        button.setAttribute("style", [
-            "pointer-events:auto",
-            "cursor:pointer",
-            "padding:0.55rem 0.8rem",
-            "border-radius:0.35rem",
-            "font-size:0.85em",
-            "font-weight:500",
-            "white-space:nowrap",
-            "color:" + (danger ? "#ff8a80" : "#f2f4f8"),
-        ].join(";"));
-        button.textContent = label;
+        button.setAttribute("tabindex", "0");
+        button.setAttribute("title", "Admin actions");
+        button.setAttribute("style", BUTTON_STYLE);
+        button.style.pointerEvents = "auto";
+        button.textContent = "Admin";
         return button;
     }
 
@@ -177,13 +193,13 @@
         let top = 100;
         try {
             const rect = button.getBoundingClientRect();
-            const width = 230;
-            const height = 360;
+            const width = 210;
+            const height = 250;
             const vw = window.innerWidth || 1280;
             const vh = window.innerHeight || 720;
             left = Math.max(8, Math.min(rect.right - width, vw - width - 8));
-            top = rect.bottom + 6;
-            if (top + height > vh - 8) top = Math.max(8, rect.top - height - 6);
+            top = rect.bottom + 4;
+            if (top + height > vh - 8) top = Math.max(8, rect.top - height - 4);
         } catch (error) {
             /* use default position */
         }
@@ -192,26 +208,45 @@
             "left:" + Math.round(left) + "px",
             "top:" + Math.round(top) + "px",
             "z-index:2147483647",
-            "min-width:14rem",
-            "max-height:70vh",
-            "overflow-y:auto",
-            "padding:0.35rem",
-            "border-radius:0.5rem",
-            "background:#1b1d22",
-            "border:1px solid #3a3f48",
-            "box-shadow:0 10px 30px rgba(0,0,0,0.6)",
-            "font-family:inherit",
+            "min-width:12rem",
+            "padding:0.25rem 0",
+            "background:rgba(15,16,18,0.98)",
+            "border:1px solid rgba(255,255,255,0.22)",
+            "box-shadow:0 8px 24px rgba(0,0,0,0.55)",
+            "font-family:" + UI_FONT,
             "color:#f2f4f8",
         ].join(";"));
         for (const action of ACTIONS) {
             if (action.separator) {
                 const divider = document.createElement("div");
-                divider.setAttribute("style", "height:1px;background:#3a3f48;margin:0.3rem 0;");
+                divider.setAttribute("style", "height:1px;background:rgba(255,255,255,0.14);margin:0.25rem 0;");
                 menu.appendChild(divider);
             }
-            const item = createButton(action.label, action.danger);
+            const item = document.createElement("div");
             item.className = ITEM_CLASS;
+            item.setAttribute("role", "menuitem");
             item.setAttribute("data-action", action.id);
+            item.setAttribute("style", [
+                "pointer-events:auto",
+                "cursor:pointer",
+                "padding:0.55rem 0.9rem",
+                "font-family:" + UI_FONT,
+                "font-size:0.85rem",
+                "font-weight:500",
+                "letter-spacing:0.04em",
+                "text-transform:uppercase",
+                "color:#d8dbe0",
+                "white-space:nowrap",
+            ].join(";"));
+            item.textContent = action.label;
+            item.addEventListener("mouseover", () => {
+                item.style.background = "#bd0000";
+                item.style.color = "#ffffff";
+            });
+            item.addEventListener("mouseleave", () => {
+                item.style.background = "transparent";
+                item.style.color = "#d8dbe0";
+            });
             item.addEventListener("click", (event) => {
                 if (handledEvents && event && handledEvents.has(event)) return;
                 if (handledEvents && event) handledEvents.add(event);
@@ -222,6 +257,7 @@
         }
         document.body.appendChild(menu);
         activeMenu = {menu: menu, button: button, row: row};
+        setButtonOpen(button, true);
     }
 
     function selectAction(actionId, row) {
@@ -231,10 +267,6 @@
         const carNumber = carNumberOf(row);
         log("action", actionId, "car_number", carNumber);
         if (!carNumber) return;
-        if (action.input) {
-            showInputDialog(action, carNumber);
-            return;
-        }
         if (action.confirm) {
             showConfirmDialog(action.confirm, action, carNumber);
             return;
@@ -242,150 +274,99 @@
         sendCommand(action, carNumber);
     }
 
-    function dialogStyle() {
-        return [
-            "position:fixed",
-            "inset:0",
-            "z-index:2147483647",
-            "display:flex",
-            "align-items:center",
-            "justify-content:center",
-            "background:rgba(0,0,0,0.55)",
-            "pointer-events:auto",
-            "font-family:inherit",
-        ].join(";");
-    }
-
-    function panelStyle() {
-        return [
-            "min-width:20rem",
-            "max-width:26rem",
-            "padding:1.2rem",
-            "border-radius:0.6rem",
-            "background:#1b1d22",
-            "border:1px solid #3a3f48",
-            "box-shadow:0 10px 30px rgba(0,0,0,0.7)",
-            "color:#f2f4f8",
-            "pointer-events:auto",
-        ].join(";");
-    }
-
-    function buttonRow(cancelText, confirmText, danger, onConfirm) {
-        const row = document.createElement("div");
-        row.setAttribute("style", "display:flex;justify-content:flex-end;gap:0.5rem;margin-top:1rem;");
-        const cancel = document.createElement("div");
-        cancel.setAttribute("role", "button");
-        cancel.setAttribute("style", "pointer-events:auto;cursor:pointer;padding:0.5rem 0.9rem;border-radius:0.35rem;background:#2a2e36;color:#f2f4f8;font-size:0.85em;font-weight:500;");
-        cancel.textContent = cancelText;
-        cancel.addEventListener("click", (event) => { stopEvent(event); closeDialog(); });
-        const confirm = document.createElement("div");
-        confirm.setAttribute("role", "button");
-        confirm.setAttribute("style", "pointer-events:auto;cursor:pointer;padding:0.5rem 0.9rem;border-radius:0.35rem;background:" + (danger ? "#b3261e" : "#1f5fa8") + ";color:#ffffff;font-size:0.85em;font-weight:600;");
-        confirm.textContent = confirmText;
-        confirm.addEventListener("click", (event) => { stopEvent(event); onConfirm(); });
-        row.appendChild(cancel);
-        row.appendChild(confirm);
-        return row;
-    }
-
     function showConfirmDialog(text, action, carNumber) {
         closeDialog();
         const overlay = document.createElement("div");
         overlay.className = DIALOG_CLASS;
-        overlay.setAttribute("style", dialogStyle());
-        const panel = document.createElement("div");
-        panel.setAttribute("style", panelStyle());
-        const title = document.createElement("div");
-        title.setAttribute("style", "font-size:1rem;font-weight:600;margin-bottom:0.6rem;");
-        title.textContent = text;
-        const sub = document.createElement("div");
-        sub.setAttribute("style", "font-size:0.85em;color:#a2a9b4;margin-bottom:0.4rem;");
-        sub.textContent = "Player #" + carNumber;
-        panel.appendChild(title);
-        panel.appendChild(sub);
-        panel.appendChild(buttonRow("Cancel", action.label, action.danger, () => {
-            closeDialog();
-            sendCommand(action, carNumber);
-        }));
-        overlay.appendChild(panel);
-        overlay.addEventListener("click", (event) => {
-            if (event && event.target === overlay) { stopEvent(event); closeDialog(); }
-        });
-        document.body.appendChild(overlay);
-        activeDialog = overlay;
-    }
-
-    function showInputDialog(action, carNumber) {
-        closeDialog();
-        const spec = action.input;
-        const overlay = document.createElement("div");
-        overlay.className = DIALOG_CLASS;
-        overlay.setAttribute("style", dialogStyle());
-        const panel = document.createElement("div");
-        panel.setAttribute("style", panelStyle());
-        const title = document.createElement("div");
-        title.setAttribute("style", "font-size:1rem;font-weight:600;margin-bottom:0.2rem;");
-        title.textContent = action.label.replace("…", "") + " — player #" + carNumber;
-        const label = document.createElement("div");
-        label.setAttribute("style", "font-size:0.85em;color:#a2a9b4;margin-bottom:0.4rem;");
-        label.textContent = spec.title + (spec.unit ? " (" + spec.unit + ")" : "");
-        const input = document.createElement("input");
-        input.setAttribute("type", "text");
-        input.setAttribute("inputmode", "decimal");
-        input.setAttribute("placeholder", spec.placeholder || "");
-        input.setAttribute("style", [
+        overlay.setAttribute("style", [
+            "position:fixed",
+            "top:0",
+            "left:0",
+            "right:0",
+            "bottom:0",
             "width:100%",
-            "box-sizing:border-box",
-            "padding:0.5rem 0.6rem",
-            "border-radius:0.35rem",
-            "border:1px solid #3a3f48",
-            "background:#121418",
-            "color:#f2f4f8",
-            "font:inherit",
+            "height:100%",
+            "z-index:2147483647",
+            "display:flex",
+            "align-items:center",
+            "justify-content:center",
+            "background:rgba(0,0,0,0.6)",
+            "pointer-events:auto",
+            "font-family:" + UI_FONT,
+        ].join(";"));
+        const panel = document.createElement("div");
+        panel.setAttribute("style", [
+            "min-width:18rem",
+            "max-width:24rem",
+            "padding:1.1rem 1.2rem",
+            "background:#151717",
+            "border:1px solid rgba(255,255,255,0.22)",
+            "border-radius:0.15rem",
+            "box-shadow:0 10px 30px rgba(0,0,0,0.7)",
+            "color:#ffffff",
+            "text-align:center",
             "pointer-events:auto",
         ].join(";"));
-        const error = document.createElement("div");
-        error.setAttribute("style", "min-height:1.1rem;color:#ff8a80;font-size:0.8em;margin-top:0.35rem;");
-        const submit = () => {
-            const raw = (input.value || "").trim();
-            const value = Number(raw);
-            if (!raw || !isFinite(value)) {
-                error.textContent = "Enter a number.";
-                return;
-            }
-            if (spec.min !== undefined && value < spec.min) {
-                error.textContent = "Must be at least " + spec.min + ".";
-                return;
-            }
-            if (spec.max !== undefined && value > spec.max) {
-                error.textContent = "Must be at most " + spec.max + ".";
-                return;
-            }
+        const title = document.createElement("div");
+        title.setAttribute("style", "font-size:1rem;font-weight:600;letter-spacing:0.03em;margin-bottom:0.35rem;");
+        title.textContent = text;
+        const sub = document.createElement("div");
+        sub.setAttribute("style", "font-size:0.85rem;color:#a2a9b4;margin-bottom:0.8rem;");
+        sub.textContent = "Player #" + carNumber;
+        const row = document.createElement("div");
+        row.setAttribute("style", "display:flex;justify-content:center;align-items:center;margin-top:0.8rem;");
+        const cancel = document.createElement("div");
+        cancel.setAttribute("role", "button");
+        cancel.setAttribute("style", [
+            "pointer-events:auto",
+            "cursor:pointer",
+            "padding:0.45rem 0.9rem",
+            "margin-right:0.5rem",
+            "border-radius:0.2rem",
+            "border:1px solid rgba(255,255,255,0.22)",
+            "background:transparent",
+            "color:#f2f4f8",
+            "font-family:" + UI_FONT,
+            "font-size:0.85rem",
+            "font-weight:600",
+            "letter-spacing:0.05em",
+            "text-transform:uppercase",
+        ].join(";"));
+        cancel.textContent = "Cancel";
+        cancel.addEventListener("click", (event) => { stopEvent(event); closeDialog(); });
+        const confirm = document.createElement("div");
+        confirm.setAttribute("role", "button");
+        confirm.setAttribute("style", [
+            "pointer-events:auto",
+            "cursor:pointer",
+            "padding:0.45rem 0.9rem",
+            "border-radius:0.2rem",
+            "border:1px solid #bd0000",
+            "background:#bd0000",
+            "color:#ffffff",
+            "font-family:" + UI_FONT,
+            "font-size:0.85rem",
+            "font-weight:600",
+            "letter-spacing:0.05em",
+            "text-transform:uppercase",
+        ].join(";"));
+        confirm.textContent = action.label;
+        confirm.addEventListener("click", (event) => {
+            stopEvent(event);
             closeDialog();
-            sendCommand(action, carNumber, raw);
-        };
-        input.addEventListener("keydown", (event) => {
-            if (!event) return;
-            if (event.key === "Enter" || event.keyCode === 13) {
-                stopEvent(event);
-                submit();
-            } else if (event.key === "Escape" || event.keyCode === 27) {
-                stopEvent(event);
-                closeDialog();
-            }
+            sendCommand(action, carNumber);
         });
+        row.appendChild(cancel);
+        row.appendChild(confirm);
         panel.appendChild(title);
-        panel.appendChild(label);
-        panel.appendChild(input);
-        panel.appendChild(error);
-        panel.appendChild(buttonRow("Cancel", "Send", action.danger, submit));
+        panel.appendChild(sub);
+        panel.appendChild(row);
         overlay.appendChild(panel);
         overlay.addEventListener("click", (event) => {
             if (event && event.target === overlay) { stopEvent(event); closeDialog(); }
         });
         document.body.appendChild(overlay);
         activeDialog = overlay;
-        try { input.focus(); } catch (error) { /* ignore */ }
     }
 
     function decorate() {
@@ -397,14 +378,7 @@
         const rows = document.querySelectorAll("#panelPlayers .player.poi-item-header");
         for (const row of rows) {
             if (row.querySelector("." + BUTTON_CLASS)) continue;
-            const button = document.createElement("div");
-            button.className = BUTTON_CLASS + " focusable";
-            button.setAttribute("role", "button");
-            button.setAttribute("tabindex", "0");
-            button.setAttribute("title", "Admin actions");
-            button.setAttribute("style", BUTTON_STYLE);
-            button.style.pointerEvents = "auto";
-            button.textContent = "Admin ▾";
+            const button = makeAdminButton();
             button.addEventListener("click", (event) => {
                 if (handledEvents && event && handledEvents.has(event)) return;
                 if (handledEvents && event) handledEvents.add(event);
