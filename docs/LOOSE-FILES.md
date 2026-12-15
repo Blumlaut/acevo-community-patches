@@ -1,7 +1,6 @@
 # Overriding game files with loose files
 
-The game stores most of its files — maps, menu pages, scripts, sounds — inside one
-big archive in the game folder: `content.kspkg`. Normally, changing one of those files
+The game stores most of its files inside one `content.kspkg`. Normally, changing one of those files
 means unpacking that archive and repacking it.
 
 The **Core: Loose file support** patch makes that unnecessary. With it applied, the
