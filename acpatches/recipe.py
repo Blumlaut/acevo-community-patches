@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 SCHEMA = 1
 KINDS = ("bytes", "file", "payload", "loose")
+STATES = ("active", "deprecated")
 PREVIEW_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 
 
@@ -159,6 +160,7 @@ class Recipe:
     version: str
     path: pathlib.Path
     directory: pathlib.Path
+    state: str = "active"
     game: Game = field(default_factory=Game)
     authors: list[str] = field(default_factory=list)
     description: str = ""
@@ -169,6 +171,10 @@ class Recipe:
     parameters: list[Parameter] = field(default_factory=list)
     values: dict = field(default_factory=dict)
     schema: int = SCHEMA
+
+    @property
+    def deprecated(self) -> bool:
+        return self.state == "deprecated"
 
     @property
     def preview_path(self) -> pathlib.Path | None:
@@ -576,6 +582,21 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
     version = raw.get("version")
     if not isinstance(version, str) or not version:
         raise RecipeError(f"{path}.version: expected a non-empty string")
+    state = raw.get("state", "active")
+    if state not in STATES:
+        raise RecipeError(
+            f"{path}.state: expected one of {', '.join(STATES)}, got {state!r}"
+        )
+    if "deprecated" in raw:
+        deprecated = raw["deprecated"]
+        if not isinstance(deprecated, bool):
+            raise RecipeError(f"{path}.deprecated: expected true or false")
+        if "state" not in raw:
+            state = "deprecated" if deprecated else "active"
+        elif deprecated != (state == "deprecated"):
+            raise RecipeError(
+                f"{path}: state {state!r} and deprecated {deprecated!r} disagree"
+            )
 
     game_raw = raw.get("game") or {}
     if not isinstance(game_raw, dict):
@@ -613,6 +634,7 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
         version=version,
         path=path,
         directory=path.parent,
+        state=state,
         game=game,
         authors=_str_list(raw.get("authors"), f"{path}.authors"),
         description=(raw.get("description") or "").strip()

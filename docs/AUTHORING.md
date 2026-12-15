@@ -10,7 +10,7 @@ patches/
     recipe.json
     README.md                 optional, for people browsing the folder
     preview.png               optional image shown in the app
-    files/                    only needed when you replace a whole file
+    files/                    replacement files for file, payload and loose changes
       wall_plane_2x2.mesh
 ```
 
@@ -198,6 +198,41 @@ shown as *Different game version* and refused.
 - Use `"generic"` only when the patch is anchored on something you are confident is
   stable, and you accept that it may need re-testing after an update.
 - Keep `tested_with` up to date: it is what you tell users you verified.
+
+## Bundling files and depending on another patch
+
+A patch can contain more than one change. `changes[]` is a bundle: every change is
+applied together and reverted together, and any replacement files live under the
+recipe's `files/` folder. For example `patches/freeroam-admin-tools` bundles two
+`loose` changes — an overridden `uiresources/ingame.html` and a new
+`uiresources/js/freeroam-admin.js` — so the UI change and its script ship as one patch.
+
+Loose files only work when the game has been told to prefer them over the archive. That
+support is another patch (`prefer-loose-overrides`, shown as *Core: Loose file support*
+in the app), so a loose patch declares the dependency:
+
+```json
+"requires": ["prefer-loose-overrides"]
+```
+
+When a patch requires another patch, the user must apply both together (or apply the
+dependency first). The app resolves the order, shows the dependent patch as *Needs
+another patch* until the dependency is selected or applied, and refuses to run a loose
+patch without the enabler. The same rule applies when one patch edits a loose file
+created by another patch: declare that patch in `requires`.
+
+Use `conflicts` for patches that must not be applied together:
+
+```json
+"conflicts": ["some-other-patch"]
+```
+
+## Retiring a patch
+
+When a patch is superseded or no longer worth offering, set `"state": "deprecated"` in
+its `recipe.json` instead of deleting it straight away. Deprecated patches can no longer
+be applied or updated, but users who already have one installed can still revert it.
+Delete the recipe folder only after existing users have had a chance to remove it.
 
 ## Testing checklist
 

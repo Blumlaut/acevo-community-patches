@@ -23,6 +23,7 @@ KIND_APPLICABLE = "applicable"
 KIND_EXTERNAL = "external"
 KIND_PARTIAL = "partial"
 KIND_DRIFTED = "drifted"
+KIND_DEPRECATED = "deprecated"
 KIND_BLOCKED = "blocked"
 KIND_INCOMPATIBLE = "incompatible"
 KIND_UNRESOLVED = "unresolved"
@@ -36,6 +37,7 @@ LABELS = {
     KIND_EXTERNAL: "Patched outside this tool",
     KIND_PARTIAL: "Partly patched outside this tool",
     KIND_DRIFTED: "Changed since applied",
+    KIND_DEPRECATED: "Deprecated",
     KIND_BLOCKED: "Needs another patch",
     KIND_INCOMPATIBLE: "Different game version",
     KIND_UNRESOLVED: "Does not match this build",
@@ -53,6 +55,7 @@ class PatchRow:
     changes: list[dict] = field(default_factory=list)
     values: dict = field(default_factory=dict)
     applied_version: str = ""
+    applied: bool = False
 
     @property
     def id(self) -> str:
@@ -94,6 +97,8 @@ class PatchRow:
 
     @property
     def revertible(self) -> bool:
+        if self.kind == KIND_DEPRECATED:
+            return self.applied
         return self.kind in (KIND_APPLIED, KIND_UPDATE)
 
     @property
@@ -101,6 +106,7 @@ class PatchRow:
         return bool(
             self.revertible
             and self.recipe is not None
+            and not self.recipe.deprecated
             and self.applied_version
             and self.applied_version != self.recipe.version
         )
@@ -224,6 +230,44 @@ def scan(
     cache: dict = {}
     for recipe in recipes:
         entry = state.get("patches", {}).get(recipe.id)
+        if recipe.deprecated:
+            if entry:
+                status = engine._status_from_entry(store, recipe.id, entry)
+                status_name = status["status"]
+                applied = status_name == "applied"
+                plan = engine.plan_recipe(recipe, install, entry, cache)
+                detail = "deprecated — "
+                if applied:
+                    detail += "tick it and click Revert checked to remove it"
+                elif status_name == "drifted":
+                    detail += "changed since applied; revert is unsafe"
+                else:
+                    detail += "; ".join(status.get("detail", "").split("; "))
+                result.rows.append(
+                    PatchRow(
+                        recipe,
+                        KIND_DEPRECATED,
+                        detail,
+                        plan,
+                        describe_plan(plan, recipe),
+                        values=_row_values(recipe, entry),
+                        applied_version=str(entry.get("version") or ""),
+                        applied=applied,
+                    )
+                )
+                continue
+            plan = engine.plan_recipe(recipe, install, None, cache)
+            result.rows.append(
+                PatchRow(
+                    recipe,
+                    KIND_DEPRECATED,
+                    "deprecated — this patch can no longer be applied",
+                    plan,
+                    describe_plan(plan, recipe),
+                    values=dict(recipe.values),
+                )
+            )
+            continue
         if entry:
             status = engine._status_from_entry(store, recipe.id, entry)
             kind = {
@@ -251,6 +295,7 @@ def scan(
                     describe_plan(plan, recipe),
                     values=_row_values(recipe, entry),
                     applied_version=applied_version,
+                    applied=kind in (KIND_APPLIED, KIND_UPDATE),
                 )
             )
             continue

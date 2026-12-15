@@ -59,6 +59,7 @@ FILTERS = [
     ("Ready to apply", {scanner.KIND_APPLICABLE}),
     ("Applied", {scanner.KIND_APPLIED, scanner.KIND_UPDATE, scanner.KIND_DRIFTED}),
     ("Update available", {scanner.KIND_UPDATE}),
+    ("Deprecated", {scanner.KIND_DEPRECATED}),
     (
         "Needs attention",
         {
@@ -67,6 +68,7 @@ FILTERS = [
             scanner.KIND_PARTIAL,
             scanner.KIND_INVALID,
             scanner.KIND_DRIFTED,
+            scanner.KIND_DEPRECATED,
         },
     ),
 ]
@@ -518,6 +520,7 @@ class MainWindow(QMainWindow):
             (scanner.KIND_APPLIED, "applied"),
             (scanner.KIND_EXTERNAL, "patched outside this tool"),
             (scanner.KIND_DRIFTED, "changed since applied"),
+            (scanner.KIND_DEPRECATED, "deprecated"),
             (scanner.KIND_UNRESOLVED, "not for this build"),
             (scanner.KIND_INCOMPATIBLE, "for another game version"),
             (scanner.KIND_BLOCKED, "need another patch"),
@@ -583,6 +586,8 @@ class MainWindow(QMainWindow):
     def _row_update_needed(self, row: scanner.PatchRow) -> bool:
         """True when an applied patch has a newer recipe or changed options."""
         if not row.revertible or row.recipe is None:
+            return False
+        if row.recipe.deprecated or row.kind == scanner.KIND_DEPRECATED:
             return False
         if row.outdated:
             return True
@@ -742,7 +747,18 @@ class MainWindow(QMainWindow):
             parts.append(
                 f"<p>Conflicts with: {html.escape(', '.join(recipe.conflicts))}</p>"
             )
-        if row.outdated:
+        if recipe.deprecated:
+            parts.append(
+                "<p style='margin:0 0 6px 0'><b>Deprecated:</b> this patch can no "
+                "longer be applied or updated."
+                + (
+                    " Tick it and click Revert checked to remove it."
+                    if row.revertible
+                    else ""
+                )
+                + "</p>"
+            )
+        elif row.outdated:
             parts.append(
                 "<p style='margin:0 0 6px 0'><b>Update available:</b> "
                 f"v{html.escape(recipe.version)} "
@@ -785,7 +801,7 @@ class MainWindow(QMainWindow):
             return
         row = rows[0]
         recipe = row.recipe
-        if recipe is None or not recipe.parameters:
+        if recipe is None or not recipe.parameters or recipe.deprecated:
             self.params_box.setVisible(False)
             return
         self._param_row = row
@@ -845,6 +861,14 @@ class MainWindow(QMainWindow):
             > 1e-9
             for p in (row.recipe.parameters if row.recipe else [])
         )
+        if row.recipe is not None and row.recipe.deprecated:
+            self.params_notice.setText(
+                "This patch is deprecated. Tick it and click Revert checked to remove it."
+                if row.revertible
+                else "This patch is deprecated and can no longer be applied or updated."
+            )
+            self.params_notice.setVisible(True)
+            return
         if row.revertible and (changed or row.outdated):
             if row.outdated and changed:
                 text = (

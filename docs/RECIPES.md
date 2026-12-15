@@ -8,7 +8,7 @@ patches/
     recipe.json
     README.md          (optional, shown by nothing yet but good practice)
     preview.png        (optional image shown in the app)
-    files/...          (only for kind "file")
+    files/...          (replacement files for kind "file", "payload" and "loose")
 ```
 
 `acpatches list` discovers every `recipe.json` under the patch directory (default
@@ -26,12 +26,54 @@ Nothing in a recipe is executed. The engine only reads it.
 | `version` | yes | the patch's own version (not the game's) |
 | `authors` | no | list of names |
 | `description` | no | what it does and what it does not do |
+| `state` | no | `active` (default) or `deprecated`; a deprecated patch can only be reverted, never applied or updated |
 | `preview` | no | optional image in the recipe folder shown in the app; defaults to `preview.png`/`.jpg`/`.jpeg`/`.webp` when present |
 | `requires` | no | patch ids that must also be applied (or already applied) |
 | `conflicts` | no | patch ids that cannot be applied together |
 | `game` | no | target executable and supported builds |
 | `parameters` | no | bounded numeric options the user can change before applying |
 | `changes` | yes | non-empty list of changes |
+
+### `state`
+
+A patch is `active` by default. Set `"state": "deprecated"` when a patch should
+be retired without breaking existing installs:
+
+```json
+"state": "deprecated"
+```
+
+A deprecated patch is still discovered and shown in the app, but it can only be
+removed: applying it and updating it are both refused, while reverting an
+already-applied copy works as usual. This lets a recipe library keep a recipe
+around long enough for users to revert it before deleting the folder entirely.
+
+The boolean `"deprecated": true` is accepted as a shorthand for
+`"state": "deprecated"`; if both fields are present they must agree.
+
+### Dependencies and conflicts
+
+`requires` lists patch ids that must be selected together with this patch, or
+already applied to the install. Selecting only the dependent patch is refused
+with `requires patch '...' (not selected or applied)`. Selected dependencies are
+planned and applied first, so a chain of patches can be applied in one action.
+
+```json
+"requires": ["prefer-loose-overrides"]
+```
+
+This is how `freeroam-admin-tools` depends on the *Core: Loose file support*
+patch (`prefer-loose-overrides`): the admin tools add loose files, and the core
+patch is what makes the game load loose files ahead of its archive.
+
+`conflicts` lists patch ids that must not be selected together:
+
+```json
+"conflicts": ["some-other-patch"]
+```
+
+A recipe may not require or conflict with itself. Dependencies are not applied
+automatically — tick or pass both patches, or apply the dependency first.
 
 ### `game`
 
@@ -255,7 +297,7 @@ still the one the patch wrote, then deletes it and any empty directories it crea
 Loose files can be built on:
 
 ```json
-"requires": ["base-loose-patch"]
+"requires": ["prefer-loose-overrides"]
 ```
 
 A patch with `requires` on the patch that adds a loose file can edit that file with a
@@ -263,6 +305,38 @@ A patch with `requires` on the patch that adds a loose file can edit that file w
 dependency order is resolved first. Two patches creating the same loose file are a
 conflict, overlapping byte edits are a conflict, and two patches changing the same file
 without a dependency between them are refused.
+
+## Bundling multiple changes in one patch
+
+A recipe can bundle as many changes as it needs in `changes[]`. They are applied and
+reverted together as one unit: if any change fails to resolve, nothing in the patch is
+written. Put replacement files under the recipe's `files/` folder.
+
+`freeroam-admin-tools` is a complete example. It declares a dependency on the loose
+file enabler and bundles two loose files that work together:
+
+```json
+{
+  "id": "freeroam-admin-tools",
+  "requires": ["prefer-loose-overrides"],
+  "changes": [
+    {
+      "kind": "loose",
+      "target": "uiresources/ingame.html",
+      "replace": "files/ingame.html"
+    },
+    {
+      "kind": "loose",
+      "target": "uiresources/js/freeroam-admin.js",
+      "replace": "files/freeroam-admin.js"
+    }
+  ]
+}
+```
+
+The first loose file overrides an archived UI file and loads the second, new script.
+Both live in the patch folder and are added or removed together. The same pattern works
+for any mix of `bytes`, `file`, `payload` and `loose` changes in one recipe.
 
 ## Passing `expect`/`patch` sizes
 

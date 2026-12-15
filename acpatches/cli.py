@@ -124,7 +124,13 @@ def cmd_list(args, install: Install | None) -> int:
     rows = []
     for recipe in available:
         entry = state["patches"].get(recipe.id)
-        if entry:
+        if recipe.deprecated:
+            if entry:
+                base = engine._status_from_entry(store, recipe.id, entry)["status"]
+                status = "deprecated" if base == "applied" else f"deprecated ({base})"
+            else:
+                status = "deprecated"
+        elif entry:
             status = engine._status_from_entry(store, recipe.id, entry)["status"]
         elif args.check and install is not None:
             # Accurate state for patches we did not apply (e.g. another tool
@@ -143,6 +149,8 @@ def cmd_list(args, install: Install | None) -> int:
                         "id": r.id,
                         "version": r.version,
                         "status": row[2],
+                        "state": r.state,
+                        "deprecated": r.deprecated,
                         "targets": row[3],
                         "name": r.name,
                         "description": r.description,
@@ -376,6 +384,8 @@ def cmd_info(args, install: Install | None) -> int:
                     "id": recipe.id,
                     "name": recipe.name,
                     "version": recipe.version,
+                    "state": recipe.state,
+                    "deprecated": recipe.deprecated,
                     "authors": recipe.authors,
                     "description": recipe.description,
                     "preview": recipe.preview,
@@ -400,6 +410,8 @@ def cmd_info(args, install: Install | None) -> int:
         )
         return 0
     print(f"{recipe.name}  [{recipe.id} v{recipe.version}]")
+    if recipe.deprecated:
+        print("state: deprecated (can only be reverted, not applied or updated)")
     if recipe.authors:
         print(f"by {', '.join(recipe.authors)}")
     if recipe.preview:

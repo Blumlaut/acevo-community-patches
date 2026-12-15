@@ -279,6 +279,11 @@ def plan_recipe(
 ) -> Plan:
     plan = Plan(recipe, install)
 
+    if recipe.deprecated and state_entry is None:
+        plan.errors.append(
+            "deprecated: this patch can no longer be applied; revert it if it is installed"
+        )
+
     if recipe.game.exe and recipe.game.exe != install.exe_name:
         plan.errors.append(
             f"recipe targets {recipe.game.exe!r}, this install has {install.exe_name!r}"
@@ -877,6 +882,12 @@ def plan_update(
     """Resolve a newer recipe/option set against the pre-patch content."""
     plan = Plan(recipe, install)
 
+    if recipe.deprecated:
+        plan.errors.append(
+            "deprecated: this patch can no longer be updated; revert it to remove it"
+        )
+        return plan
+
     if recipe.game.exe and recipe.game.exe != install.exe_name:
         plan.errors.append(
             f"recipe targets {recipe.game.exe!r}, this install has {install.exe_name!r}"
@@ -1024,6 +1035,12 @@ def update_patch(
     applies the new recipe through the normal apply path, so the original
     backup and reversibility rules remain intact.
     """
+    if recipe.deprecated:
+        return {
+            "id": recipe.id,
+            "status": "refused",
+            "detail": "deprecated: revert it to remove it instead of updating",
+        }
     state = store.load()
     entry = state["patches"].get(recipe.id)
     if not entry:
