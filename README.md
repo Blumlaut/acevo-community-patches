@@ -55,6 +55,10 @@ Close the game before applying or reverting.
 | **Mute force feedback in walk mode and free camera** | While walking (F9) or using the free camera, the steering wheel stops receiving force feedback. |
 | **Mute force feedback when the game window is not focused** | While another window is active (alt-tab or another monitor), the steering wheel stops receiving force feedback until the game is focused again. |
 
+You can also place your own files in the game folder to replace the game's — no
+unpacking of the content archive needed. See
+**[Overriding game files with loose files](docs/LOOSE-FILES.md)**.
+
 ## If something goes wrong
 
 - **The patch says "Different game version"** — the game updated. Wait for the patch to
