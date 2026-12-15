@@ -12,5 +12,8 @@ Other patches can depend on this one and add loose files of their own. A loose f
 added by one patch can also be edited by another patch that depends on it, as long as
 the two patches do not conflict.
 
+You can also use this yourself to override game files by hand — see
+`docs/LOOSE-FILES.md`.
+
 Revert restores the original game code. Made for the current game version; if a game
 update changes the code, the patcher will say the patch no longer matches.
