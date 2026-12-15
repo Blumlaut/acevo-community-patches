@@ -107,16 +107,21 @@
         return null;
     }
 
-    function carNumberOf(row) {
+    function playerCarNumber(row) {
         const data = playerData(row);
-        if (data) {
-            for (const key of ["car_number", "carNumber", "number"]) {
-                const value = data[key];
-                if (value !== undefined && value !== null && String(value).trim()) {
-                    return String(value).trim();
-                }
+        if (!data) return null;
+        for (const key of ["car_number", "carNumber", "number"]) {
+            const value = data[key];
+            if (value !== undefined && value !== null && String(value).trim()) {
+                return String(value).trim();
             }
         }
+        return null;
+    }
+
+    function carNumberOf(row) {
+        const number = playerCarNumber(row);
+        if (number) return number;
         const name = row.querySelector(".poi-item-name");
         const text = name ? (name.textContent || name.innerText || "") : "";
         const match = text.match(/#\s*(\S+)/);

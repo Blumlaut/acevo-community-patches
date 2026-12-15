@@ -3,6 +3,7 @@
   "id": "freeroam-player-list-driver-number",
   "name": "Free roam map: driver numbers in the player list",
   "version": "1.0.0",
+  "state": "deprecated",
   "authors": [
     "Blumlaut"
   ],

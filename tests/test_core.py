@@ -1100,7 +1100,13 @@ class RealExecutableTests(unittest.TestCase):
                 plan = engine.plan_recipe(recipe, self.install, entry)
             # clean (unpatched) or patched (already applied, by us or another
             # tool) are both acceptable; unresolved or ambiguous are not.
-            self.assertTrue(plan.ok, f"{recipe.id}: {plan.errors}")
+            if recipe.deprecated and entry is None:
+                self.assertTrue(
+                    any("deprecated" in error for error in plan.errors),
+                    f"{recipe.id}: {plan.errors}",
+                )
+            else:
+                self.assertTrue(plan.ok, f"{recipe.id}: {plan.errors}")
             for hit in plan.hits:
                 self.assertIn(hit.state, (engine.CLEAN, engine.PATCHED), hit.detail)
 

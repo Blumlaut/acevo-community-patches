@@ -1,6 +1,10 @@
-# Free roam map: driver numbers in the player list
+# Free roam map: driver numbers in the player list (deprecated)
 
-The Players tab of the free-roam map now shows each driver's car number after their name,
+This patch is deprecated: driver numbers are now always shown by
+**Free roam map: admin tools**. If you already have this patch applied, revert it
+before updating the admin tools patch.
+
+The Players tab of the free-roam map shows each driver's car number after their name,
 for example `Blumlaut #12`.
 
 The game already sends the number to the interface and uses it on the race leaderboard;
