@@ -299,7 +299,7 @@ def plan_recipe(
             )
 
     if state_entry:
-        _hits_from_state(plan, state_entry)
+        _hits_from_state(plan, state_entry, cache)
         return plan
 
     for index, change in enumerate(recipe.changes):
@@ -447,7 +447,9 @@ def plan_recipe(
     return plan
 
 
-def _hits_from_state(plan: Plan, entry: dict) -> None:
+def _hits_from_state(
+    plan: Plan, entry: dict, cache: dict | None = None
+) -> None:
     """Re-derive hit state from what we recorded when we applied the patch.
 
     Scanning cannot work after the patch is applied (its anchor bytes are gone),
@@ -505,7 +507,7 @@ def _hits_from_state(plan: Plan, entry: dict) -> None:
             if change.container:
                 try:
                     data, _ = _read_container(
-                        plan.install.directory, change.container, change.file
+                        plan.install.directory, change.container, change.file, cache
                     )
                 except (OSError, kspkg.KsPkgError) as exc:
                     plan.hits.append(
@@ -514,7 +516,14 @@ def _hits_from_state(plan: Plan, entry: dict) -> None:
                     plan.errors.append(f"{relative}: cannot read ({exc})")
                     continue
             else:
-                data = path.read_bytes()
+                try:
+                    data, _ = _load_target(path, cache)
+                except PatchError as exc:
+                    plan.hits.append(
+                        Hit(index, change, path, None, NOT_FOUND, str(exc))
+                    )
+                    plan.errors.append(f"{relative}: {exc}")
+                    continue
             if change.kind == "bytes":
                 change_entry = (file_entry.get("changes") or [{}])[0]
                 offset = int(change_entry.get("offset", 0))
@@ -743,7 +752,7 @@ def _container_key(container: str, entry_path: str) -> tuple[str, str]:
 
 
 def _original_snapshots(
-    store: Store, state_entry: dict
+    store: Store, state_entry: dict, cache: dict | None = None
 ) -> tuple[
     dict[pathlib.Path, bytes],
     dict[tuple[str, str], bytes],
@@ -800,7 +809,7 @@ def _original_snapshots(
                 current = current_containers.get(key)
                 if current is None:
                     current, resolved = _read_container(
-                        store.game_dir, container, entry_path
+                        store.game_dir, container, entry_path, cache
                     )
                     entry_path = resolved
                     key = _container_key(container, entry_path)
@@ -829,7 +838,9 @@ def _original_snapshots(
             entry_path = file_entry.get("entry", "")
             key = _container_key(container, entry_path)
             try:
-                current, resolved = _read_container(store.game_dir, container, entry_path)
+                current, resolved = _read_container(
+                    store.game_dir, container, entry_path, cache
+                )
                 entry_path = resolved
                 key = _container_key(container, entry_path)
                 if _sha(current) != file_entry.get("sha256_after"):
@@ -878,6 +889,7 @@ def plan_update(
     install: Install,
     state_entry: dict,
     store: Store,
+    cache: dict | None = None,
 ) -> Plan:
     """Resolve a newer recipe/option set against the pre-patch content."""
     plan = Plan(recipe, install)
@@ -902,13 +914,14 @@ def plan_update(
             )
 
     original_files, original_containers, original_missing, snapshot_errors = (
-        _original_snapshots(store, state_entry)
+        _original_snapshots(store, state_entry, cache)
     )
     plan.errors.extend(snapshot_errors)
     if plan.errors:
         return plan
 
-    cache: dict = {}
+    if cache is None:
+        cache = {}
     for index, change in enumerate(recipe.changes):
         if change.container and change.kind in ("bytes", "payload"):
             key = _container_key(change.container, change.file)
@@ -985,8 +998,8 @@ def plan_update(
         try:
             data = original_files.get(path)
             if data is None:
-                data = path.read_bytes()
-        except OSError as exc:
+                data, _ = _load_target(path, cache)
+        except (OSError, PatchError) as exc:
             plan.errors.append(f"{relative}: cannot read ({exc})")
             continue
 
@@ -1608,14 +1621,16 @@ def status(store: Store, recipes: list[Recipe] | None = None) -> list[dict]:
     return rows
 
 
-def _status_from_entry(store: Store, patch_id: str, entry: dict) -> dict:
+def _status_from_entry(
+    store: Store, patch_id: str, entry: dict, cache: dict | None = None
+) -> dict:
     intact = True
     missing = []
     for file_entry in entry.get("files", []):
         if file_entry["kind"] == "payload":
             try:
                 payload, _ = _read_container(
-                    store.game_dir, file_entry["path"], file_entry["entry"]
+                    store.game_dir, file_entry["path"], file_entry["entry"], cache
                 )
             except (OSError, kspkg.KsPkgError):
                 missing.append(f"{file_entry['entry']} (unreadable)")
@@ -1626,7 +1641,7 @@ def _status_from_entry(store: Store, patch_id: str, entry: dict) -> dict:
         if file_entry["kind"] == "kspkg":
             try:
                 payload, _ = _read_container(
-                    store.game_dir, file_entry["path"], file_entry["entry"]
+                    store.game_dir, file_entry["path"], file_entry["entry"], cache
                 )
             except (OSError, kspkg.KsPkgError):
                 missing.append(f"{file_entry['entry']} (unreadable)")
@@ -1640,14 +1655,18 @@ def _status_from_entry(store: Store, patch_id: str, entry: dict) -> dict:
         if not path.is_file():
             missing.append(file_entry["path"])
             continue
+        try:
+            data, _ = _load_target(path, cache)
+        except (OSError, PatchError):
+            missing.append(file_entry["path"])
+            continue
         if file_entry["kind"] == "bytes":
-            data = path.read_bytes()
             for change in file_entry["changes"]:
                 got = data[change["offset"] : change["offset"] + change["length"]]
                 if got != bytes.fromhex(change["patch"]):
                     intact = False
         else:
-            if _sha(path.read_bytes()) != file_entry.get("sha256_after"):
+            if _sha(data) != file_entry.get("sha256_after"):
                 intact = False
 
     if missing:

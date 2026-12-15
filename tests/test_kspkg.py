@@ -32,6 +32,7 @@ def build_package(
     files: dict[str, bytes],
     ciphered: bool = True,
     table_size: int = TEST_TABLE_SIZE,
+    hash_encoding: str = "utf-8",
 ) -> None:
     payload_area = bytearray()
     entries = []
@@ -40,7 +41,7 @@ def build_package(
         payload_area += kspkg.xor_bytes(payload, TEST_KEY) if ciphered else payload
         entries.append((name, offset, len(payload)))
 
-    entries.sort(key=lambda item: kspkg.fnv1a64(item[0]))
+    entries.sort(key=lambda item: kspkg.fnv1a64(item[0], hash_encoding))
     table = bytearray(table_size)
     for index, (name, offset, size) in enumerate(entries):
         base = index * kspkg.ENTRY_SIZE
@@ -49,7 +50,7 @@ def build_package(
         struct.pack_into("<i", table, base + 0xE0, 0)
         struct.pack_into("<h", table, base + 0xE4, kspkg.FLAG_XOR if ciphered else 0)
         struct.pack_into("<h", table, base + 0xE6, len(encoded))
-        struct.pack_into("<Q", table, base + 0xE8, kspkg.fnv1a64(name))
+        struct.pack_into("<Q", table, base + 0xE8, kspkg.fnv1a64(name, hash_encoding))
         struct.pack_into("<q", table, base + 0xF0, size)
         struct.pack_into("<q", table, base + 0xF8, offset)
 
@@ -114,6 +115,47 @@ class PackageReadTests(unittest.TestCase):
         with kspkg.KsPkg(self.pkg) as package:
             self.assertIsNotNone(package.find("CONTENT/Tracks/EIFEL/wall.mesh"))
             self.assertIsNone(package.find(r"content\tracks\eifel\nope.mesh"))
+
+    def test_lookup_uses_utf16_hash_without_parsing_whole_table(self):
+        # Shipped packages hash UTF-16LE paths (tests use UTF-8 by default).
+        utf16 = self.root / "utf16.kspkg"
+        build_package(
+            utf16,
+            {r"uiresources\js\components.js": b"xh();\n"},
+            table_size=CURRENT_TABLE_SIZE,
+            hash_encoding="utf-16-le",
+        )
+        with kspkg.KsPkg(utf16) as package:
+            entry = package.require(r"uiresources\js\components.js")
+            self.assertEqual(entry.path, r"uiresources\js\components.js")
+            self.assertIsNone(package._entries)
+            self.assertEqual(package.read_payload(entry), b"xh();\n")
+            self.assertIsNone(package._entries)
+
+    def test_unicode_paths_and_case_insensitive_lookup(self):
+        for encoding in ("utf-16-le", "utf-8"):
+            with self.subTest(encoding=encoding):
+                path = self.root / f"paquete 文件-{encoding}.kspkg"
+                build_package(
+                    path,
+                    {r"café\文件.js": b"contents", r"ui\app.js": b"x"},
+                    table_size=TEST_TABLE_SIZE,
+                    hash_encoding=encoding,
+                )
+                with kspkg.KsPkg(path) as package:
+                    self.assertEqual(
+                        package.read_payload(package.require(r"café\文件.js")),
+                        b"contents",
+                    )
+                    self.assertIsNotNone(package.find("CAFÉ/文件.JS"))
+                    self.assertIsNone(package.find("missing/文件.js"))
+
+    def test_surrogate_path_does_not_break_hash_or_lookup(self):
+        # Invalid UTF-8 names are decoded with surrogateescape; hashing them as
+        # UTF-16 must not raise.
+        self.assertGreater(kspkg.fnv1a64("bad\udcffpath", "utf-16-le"), 0)
+        with kspkg.KsPkg(self.pkg) as package:
+            self.assertIsNone(package.find("bad\udcffpath"))
 
     def test_write_refuses_length_change(self):
         with kspkg.KsPkg(self.pkg) as package:
@@ -238,6 +280,32 @@ class PackagePatchTests(unittest.TestCase):
         refused = engine.revert_patch(self.store, "eifel-wall")
         self.assertEqual(refused["status"], "refused")
         self.assertIn("changed by something else", refused["detail"])
+
+    def test_external_package_corruption_is_reported_not_crashed(self):
+        from acpatches.gui import scanner
+
+        engine.apply_plans(
+            engine.plan_set([self.recipe], self.install, self.store.load()), self.store
+        )
+        # Simulate an external tool truncating or replacing content.kspkg.
+        self.pkg.write_bytes(b"MZ" * 10)
+
+        status = engine.status(self.store)[0]
+        self.assertEqual(status["status"], "files missing")
+        self.assertIn("unreadable", status["detail"])
+
+        entry = self.store.load()["patches"]["eifel-wall"]
+        plan = engine.plan_recipe(self.recipe, self.install, entry)
+        self.assertFalse(plan.ok)
+        self.assertTrue(any("cannot read" in error for error in plan.errors))
+
+        result = scanner.scan(self.lib, self.install, self.store)
+        self.assertEqual(len(result.rows), 1)
+        self.assertEqual(result.rows[0].kind, scanner.KIND_UNRESOLVED)
+
+        refused = engine.revert_patch(self.store, "eifel-wall")
+        self.assertEqual(refused["status"], "refused")
+        self.assertIn("cannot read", refused["detail"])
 
     def test_missing_entry_is_refused(self):
         folder = self.lib / "missing"

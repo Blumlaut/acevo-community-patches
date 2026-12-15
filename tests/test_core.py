@@ -678,6 +678,23 @@ class ApplyTests(Base):
         result = engine.revert_patch(self.store, "nope")
         self.assertEqual(result["status"], "skipped")
 
+    def test_scanner_reports_external_executable_changes(self):
+        from acpatches.gui import scanner
+
+        recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS)
+        original = self.exe.read_bytes()
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+
+        # Another tool restored the executable behind our back.
+        self.exe.write_bytes(original)
+        result = scanner.scan(self.lib, self.install, self.store)
+        self.assertEqual(result.rows[0].kind, scanner.KIND_DRIFTED)
+
+        # Or the executable disappeared entirely.
+        self.exe.unlink()
+        result = scanner.scan(self.lib, self.install, self.store)
+        self.assertEqual(result.rows[0].kind, scanner.KIND_UNRESOLVED)
+
     def test_dry_run_writes_nothing(self):
         original = self.exe.read_bytes()
         recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS)
@@ -1106,6 +1123,77 @@ class RunningProcessTests(unittest.TestCase):
         own_name = pathlib.Path(sys.executable).name
         self.assertTrue(target.is_running(own_name.upper()))
         self.assertFalse(target.is_running("definitely-not-running-xyz.exe"))
+
+
+class VersionStringTests(unittest.TestCase):
+    @staticmethod
+    def version_for(data: bytes):
+        from types import SimpleNamespace
+
+        from acpatches import target
+
+        install = target.Install.__new__(target.Install)
+        install._pe = SimpleNamespace(data=data)
+        return install.version()
+
+    def test_reads_the_single_version_string(self):
+        data = b"prefix" + b"0.10.1+release.112" + b"suffix"
+        self.assertEqual(self.version_for(data), "0.10.1+release.112")
+
+    def test_ignores_markers_without_a_version(self):
+        data = b"+release. junk 1.2.3+release.42 more +release."
+        self.assertEqual(self.version_for(data), "1.2.3+release.42")
+
+    def test_multiple_versions_are_ambiguous(self):
+        data = b"0.10.1+release.112\x001.2.3+release.42"
+        self.assertIsNone(self.version_for(data))
+
+    def test_missing_or_truncated_version_is_none(self):
+        for data in (b"", b"0.10.1", b"0.10.1+release.", b"1.2.3+release"):
+            with self.subTest(data=data):
+                self.assertIsNone(self.version_for(data))
+
+    def test_version_at_file_start_and_near_end(self):
+        self.assertEqual(
+            self.version_for(b"1.2.3+release.45"), "1.2.3+release.45"
+        )
+        self.assertEqual(
+            self.version_for(b"x" * 50 + b"1.2.3+release.45"), "1.2.3+release.45"
+        )
+
+
+class UnicodePathTests(unittest.TestCase):
+    def test_scan_apply_and_revert_in_unicode_folders(self):
+        from acpatches.gui import scanner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "café 世界"
+            game = root / "Juego" / "Assetto Corsa EVO"
+            game.mkdir(parents=True)
+            exe = game / "AssettoCorsaEVO.exe"
+            original = b"\x90" * 64 + FUNCTION + b"\x90" * 64
+            exe.write_bytes(original)
+            lib = root / "recetas ñ"
+            make_recipe(lib, "unicode-patch", anchors=[ANCHOR], guards=GUARDS)
+            recipe = recipemod.load_recipe(lib / "unicode-patch" / "recipe.json")
+            install = FakeInstall(game)
+            store = storemod.Store(game, root=root / "estado")
+
+            result = scanner.scan(lib, install, store)
+            self.assertEqual(len(result.rows), 1)
+            self.assertEqual(result.rows[0].kind, scanner.KIND_APPLICABLE)
+
+            guard = engine._require_mutation_allowed
+            engine._require_mutation_allowed = lambda: None
+            try:
+                plans = engine.plan_set([recipe], install, store.load())
+                results = engine.apply_plans(plans, store)
+                self.assertEqual(results[0]["status"], "applied")
+                self.assertEqual(engine.status(store)[0]["status"], "applied")
+                self.assertEqual(engine.revert_patch(store, "unicode-patch")["status"], "reverted")
+            finally:
+                engine._require_mutation_allowed = guard
+            self.assertEqual(exe.read_bytes(), original)
 
 
 class RealExecutableTests(unittest.TestCase):

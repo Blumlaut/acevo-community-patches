@@ -478,10 +478,12 @@ class MainWindow(QMainWindow):
         if self._busy:
             return
         self._set_busy(True, "Scanning patches…")
-        install = self._install()
         patch_dir = self.patch_dir
 
         def work():
+            # Resolving the install reads the executable, so keep it off the UI
+            # thread along with the scan itself.
+            install = self._install()
             return scanner.scan(patch_dir, install, self._store(install) if install else None)
 
         task = Task(work)

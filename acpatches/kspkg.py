@@ -15,7 +15,7 @@ Layout, as established by two independent reconstructions of
         0xE0  int32       alignment
         0xE4  int16       flags   (1 = directory, 0x100 = payload is XOR-ciphered)
         0xE6  int16       path length
-        0xE8  uint64      FNV-1a 64 of the path (entries are sorted by it)
+        0xE8  uint64      FNV-1a 64 of the path (UTF-16LE; entries sorted by it)
         0xF0  int64       payload size
         0xF8  int64       payload offset
 
@@ -61,12 +61,26 @@ def xor_bytes(data: bytes, key: bytes) -> bytes:
     ).to_bytes(size, "little")
 
 
-def fnv1a64(text: str) -> int:
-    """The hash the engine sorts entries by (also the key for path lookup)."""
+def _fnv1a64_bytes(data: bytes) -> int:
     value = 0xCBF29CE484222325
-    for byte in text.encode("utf-8", "surrogateescape"):
+    for byte in data:
         value = ((value ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
     return value
+
+
+def fnv1a64(text: str, encoding: str = "utf-8") -> int:
+    """The hash the engine sorts entries by (also the key for path lookup).
+
+    The shipped packages hash the UTF-16LE path; synthetic/older packages built
+    from tests use UTF-8, so callers can pass either encoding.
+    """
+    try:
+        encoded = text.encode(encoding, "surrogateescape")
+    except UnicodeEncodeError:
+        # UTF-16 cannot represent lone surrogates from surrogateescape'd paths;
+        # keep the lookup deterministic and let the caller fall back to the index.
+        encoded = text.encode(encoding, "surrogatepass")
+    return _fnv1a64_bytes(encoded)
 
 
 PAD_FIELD = 4095
@@ -173,6 +187,11 @@ class KsPkg:
     `read_payload` returns plaintext. `write_payload` accepts plaintext of the
     same length and writes it back in place, preserving the cipher flag, so the
     table never has to change.
+
+    The table can be 64 MB with 150k+ entries, so opening a package only
+    detects its layout. `find()` binary-searches the sorted hashes on disk and
+    reads one entry; the full table is parsed only when `entries`/`by_path` is
+    requested or a case-insensitive miss needs a fallback index.
     """
 
     def __init__(self, path):
@@ -182,6 +201,9 @@ class KsPkg:
         except OSError as exc:
             raise KsPkgError(f"cannot open {self.path}: {exc}") from None
         self._write_handle = None
+        self._entries: list[Entry] | None = None
+        self._by_path: dict[str, Entry] | None = None
+        self._found: dict[str, Entry | None] = {}
         try:
             self._file_size = os.fstat(self._handle.fileno()).st_size
             if self._file_size <= min(TABLE_SIZES):
@@ -190,21 +212,84 @@ class KsPkg:
             # the table is zero-padded at its tail, so the ciphertext there is
             # the key itself
             self.key = self._handle.read(8)
-            self._table_size, table = self._read_table()
-            self.entries: list[Entry] = []
-            self.by_path: dict[str, Entry] = {}
-            for index in range(self._table_size // ENTRY_SIZE):
-                offset = index * ENTRY_SIZE
-                entry = Entry(table[offset : offset + ENTRY_SIZE], index, offset)
-                if entry.path_hash == 0:
-                    break
-                if not entry.path:
-                    continue
-                self.entries.append(entry)
-                self.by_path.setdefault(entry.key, entry)
+            self._table_size = self._detect_table_size()
+            self._table_start = self._file_size - self._table_size
         except BaseException:
             self._handle.close()
             raise
+
+    # -- lazy table access ------------------------------------------------
+    @property
+    def entries(self) -> list[Entry]:
+        if self._entries is None:
+            self._build_index()
+        return self._entries
+
+    @property
+    def by_path(self) -> dict[str, Entry]:
+        if self._by_path is None:
+            self._build_index()
+        return self._by_path
+
+    def _build_index(self) -> None:
+        self._handle.seek(self._table_start)
+        ciphertext = self._handle.read(self._table_size)
+        if len(ciphertext) != self._table_size:
+            raise KsPkgError(f"{self.path}: short read for the file table")
+        table = xor_bytes(ciphertext, self.key)
+        entries: list[Entry] = []
+        by_path: dict[str, Entry] = {}
+        for index in range(self._table_size // ENTRY_SIZE):
+            offset = index * ENTRY_SIZE
+            entry = Entry(table[offset : offset + ENTRY_SIZE], index, offset)
+            if entry.path_hash == 0:
+                break
+            if not entry.path:
+                continue
+            entries.append(entry)
+            by_path.setdefault(entry.key, entry)
+        self._entries = entries
+        self._by_path = by_path
+
+    def _read_entry(self, index: int) -> Entry:
+        offset = index * ENTRY_SIZE
+        self._handle.seek(self._table_start + offset)
+        raw = self._handle.read(ENTRY_SIZE)
+        if len(raw) != ENTRY_SIZE:
+            raise KsPkgError(f"{self.path}: short read for table entry {index}")
+        return Entry(xor_bytes(raw, self.key), index, offset)
+
+    def _read_path_hash(self, index: int) -> int:
+        # 0xE8 is a multiple of the 8-byte key, so this slice decrypts with
+        # the key unchanged.
+        self._handle.seek(self._table_start + index * ENTRY_SIZE + 0xE8)
+        raw = self._handle.read(8)
+        if len(raw) != 8:
+            raise KsPkgError(f"{self.path}: short read for table entry {index}")
+        return struct.unpack("<Q", xor_bytes(raw, self.key))[0]
+
+    def _find_by_hash(self, path: str, key: str, encoding: str) -> Entry | None:
+        target = fnv1a64(path, encoding)
+        lo = 0
+        hi = self._table_size // ENTRY_SIZE
+        while lo < hi:
+            mid = (lo + hi) // 2
+            found = self._read_path_hash(mid)
+            if found == 0 or found > target:
+                hi = mid
+            elif found < target:
+                lo = mid + 1
+            else:
+                hi = mid
+        # Hashes can collide in principle; check every entry with this hash.
+        while lo < self._table_size // ENTRY_SIZE:
+            entry = self._read_entry(lo)
+            if entry.path_hash != target:
+                return None
+            if entry.key == key:
+                return entry
+            lo += 1
+        return None
 
     # -- table reading ---------------------------------------------------
     def _looks_like_table_start(self, sample: bytes, table_size: int) -> bool:
@@ -234,12 +319,16 @@ class KsPkg:
             raw_path = entry.raw[:path_length]
             if b"\0" in raw_path:
                 return False
-            if any(byte < 0x20 or byte > 0x7E for byte in raw_path):
+            try:
+                decoded_path = raw_path.decode("utf-8")
+            except UnicodeDecodeError:
+                return False
+            if any(ord(char) < 0x20 or ord(char) == 0x7F for char in decoded_path):
                 return False
             usable += 1
         return usable >= 1
 
-    def _read_table(self):
+    def _detect_table_size(self) -> int:
         # Try the known sizes from largest to smallest: a table starts with its
         # smallest hash, so the right start is the earliest valid one.
         for table_size in TABLE_SIZES:
@@ -247,11 +336,8 @@ class KsPkg:
                 continue
             self._handle.seek(-table_size, os.SEEK_END)
             sample = xor_bytes(self._handle.read(ENTRY_SIZE * 8), self.key)
-            if not self._looks_like_table_start(sample, table_size):
-                continue
-            self._handle.seek(-table_size, os.SEEK_END)
-            ciphertext = self._handle.read(table_size)
-            return table_size, xor_bytes(ciphertext, self.key)
+            if self._looks_like_table_start(sample, table_size):
+                return table_size
         raise KsPkgError(f"{self.path}: no file table recognised")
 
     # -- lifecycle -------------------------------------------------------
@@ -269,7 +355,29 @@ class KsPkg:
 
     # -- entries ---------------------------------------------------------
     def find(self, path: str) -> Entry | None:
-        return self.by_path.get(path.replace("/", "\\").casefold())
+        key = path.replace("/", "\\").casefold()
+        if key in self._found:
+            return self._found[key]
+        # The fast path needs the exact stored spelling to hash it. Recipes use
+        # the package's own casing, so try the common variants before paying
+        # for a full table index.
+        variants = []
+        for candidate in (
+            path.replace("/", "\\"),
+            path.replace("\\", "/"),
+        ):
+            for spelled in (candidate, candidate.lower(), candidate.casefold()):
+                if spelled not in variants:
+                    variants.append(spelled)
+        for variant in variants:
+            for encoding in ("utf-16-le", "utf-8"):
+                entry = self._find_by_hash(variant, key, encoding)
+                if entry is not None:
+                    self._found[key] = entry
+                    return entry
+        entry = self.by_path.get(key)
+        self._found[key] = entry
+        return entry
 
     def require(self, path: str) -> Entry:
         entry = self.find(path)

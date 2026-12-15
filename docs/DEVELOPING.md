@@ -36,6 +36,10 @@ Design rules worth keeping:
 - **A revert never overwrites bytes it did not write** unless forced.
 - **Exceptions must not escape into Qt.** A Python exception inside a method Qt calls from
   C++ crashes the process; `setData` and friends coerce and return `False` instead.
+- **Scans share reads.** `scanner.scan` passes one cache through planning and status checks,
+  so the executable and container entries are read once per scan. `KsPkg` finds entries by
+  binary-searching the table hashes instead of parsing all 150k+ entries on every open, and
+  version detection only scans a small window around `+release.` in the executable.
 
 ## Tests
 

@@ -228,11 +228,18 @@ def scan(
         state = {"patches": {}}
 
     cache: dict = {}
+    # Seed the cache with the executable the Install already parsed so scans do
+    # not read and parse the 100+ MB file a second time.
+    try:
+        image = install.pe()
+        cache[install.path_of(install.exe_name)] = (image.data, image)
+    except Exception:
+        pass
     for recipe in recipes:
         entry = state.get("patches", {}).get(recipe.id)
         if recipe.deprecated:
             if entry:
-                status = engine._status_from_entry(store, recipe.id, entry)
+                status = engine._status_from_entry(store, recipe.id, entry, cache)
                 status_name = status["status"]
                 applied = status_name == "applied"
                 plan = engine.plan_recipe(recipe, install, entry, cache)
@@ -269,7 +276,7 @@ def scan(
             )
             continue
         if entry:
-            status = engine._status_from_entry(store, recipe.id, entry)
+            status = engine._status_from_entry(store, recipe.id, entry, cache)
             kind = {
                 "applied": KIND_APPLIED,
                 "drifted": KIND_DRIFTED,
@@ -278,7 +285,7 @@ def scan(
             applied_version = str(entry.get("version") or "")
             if kind == KIND_APPLIED and applied_version and applied_version != recipe.version:
                 kind = KIND_UPDATE
-                plan = engine.plan_update(recipe, install, entry, store)
+                plan = engine.plan_update(recipe, install, entry, store, cache)
             else:
                 plan = engine.plan_recipe(recipe, install, entry, cache)
             detail = status.get("detail", "")

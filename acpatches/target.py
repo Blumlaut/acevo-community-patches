@@ -12,6 +12,7 @@ import sys
 APPID = "3058630"
 GAME_DIR_NAME = "Assetto Corsa EVO"
 EXE_NAME = "AssettoCorsaEVO.exe"
+_VERSION_RE = re.compile(rb"\d{1,3}\.\d{1,3}\.\d{1,3}\+release\.\d{1,4}")
 
 
 class TargetError(Exception):
@@ -194,11 +195,28 @@ class Install:
         cached = getattr(self, "_version", False)
         if cached is not False:
             return cached
+        data = self._pe.data
+        needle = b"+release."
+        spans: list[tuple[int, int]] = []
+        pos = 0
+        while True:
+            at = data.find(needle, pos)
+            if at < 0:
+                break
+            # Only scan a small window around the marker. Running the regex
+            # over the whole 100+ MB executable costs over a second.
+            start = max(0, at - 32)
+            end = min(len(data), at + len(needle) + 4)
+            for match in _VERSION_RE.finditer(data, start, end):
+                if match.start() <= at < match.end():
+                    span = match.span()
+                    if span not in spans:
+                        spans.append(span)
+            pos = at + 1
         found = None
-        pattern = re.compile(rb"\d{1,3}\.\d{1,3}\.\d{1,3}\+release\.\d{1,4}")
-        matches = pattern.findall(self._pe.data)
-        if len(matches) == 1:
-            found = matches[0].decode("ascii")
+        if len(spans) == 1:
+            start, end = spans[0]
+            found = data[start:end].decode("ascii")
         self._version = found
         return found
 
