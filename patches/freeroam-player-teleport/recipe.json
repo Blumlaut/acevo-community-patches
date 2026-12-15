@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "id": "freeroam-player-teleport",
+  "name": "Free roam map: teleport and navigate to players",
+  "version": "1.0.2",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Lets you click another driver on the free-roam map to open a player popup with Teleport and Navigate buttons, like the buttons for map landmarks. Teleport moves your car to that player's position; Navigate starts route guidance to them. Other drivers are only shown when the game reports them, and your own marker has no actions.",
+  "requires": [
+    "prefer-loose-overrides"
+  ],
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "BB FF FF C5 F8 10 00 C5 F8 11 44 24 50 41 B1 01 48 8D 54 24 50 48 8B CE E8 9F EA 8C FE 44 89 7D D0 49 8B 5E 10 B9 18 00 00 00 E8 BF 4E 8D FE 48 89 44 24 70 48"
+      ],
+      "write_at": 24,
+      "expect": "E8 9F EA 8C FE",
+      "patch": "E8 7B BA AA FE",
+      "guards": [],
+      "guard_window": 0
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "38 49 8B E3 41 5F 41 5E 5D C3 E8 EF D2 E3 FF 90 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+      ],
+      "write_at": 16,
+      "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+      "patch": "48 B8 00 00 00 00 00 CE 1A 00 48 39 05 02 04 FF 06 74 05 E9 8B 8C 2B 01 53 56 57 48 83 EC 60 48 89 CB 48 89 D6 48 89 D9 E8 A6 80 11 01 4C 8B 10 4C 8B 58 08 4D 39 DA 73 5B 4D 8B 42 40 48 8D 05 A7 D7 2C 07 4D 85 C0 4C 0F 44 C0 49 8B 40 10 48 3B 06 75 37 49 8B 40 18 48 3B 46 08 75 2D 48 8D 4C 24 20 49 8D 92 D4 38 00 00 45 31 C0 E8 A1 5A 84 02 48 89 D9 48 8D 54 24 20 E8 34 55 2C 01 48 8D 4C 24 20 E8 CA B9 97 02 EB 09 49 81 C2 F0 46 00 00 EB A0 48 83 C4 60 5F 5E 5B C3",
+      "guards": [],
+      "guard_window": 0
+    },
+    {
+      "kind": "bytes",
+      "container": "content.kspkg",
+      "file": "uiresources\\js\\components.js",
+      "anchors": [
+        "2F 2A 2A 0D 0A 20 20 20 20 20 2A 20 43 68 65 63 6B 73 20 69 66 20 74 68 65 20 70 61 73 73 65 64 20 65 6C 65 6D 65 6E 74 20 69 73 20 61 20 6E 61 74 69 76 65 20 74 65 78 74 20 66 69 65 6C 64 0D 0A 20 20 20 20 20 2A 20 40 70 61 72 61 6D 20 7B 48 54 4D 4C 45 6C 65 6D 65 6E 74 7D 20 65 6C 65 6D 65 6E 74 0D 0A 20 20 20 20 20 2A 20 40 72 65 74 75 72 6E 73 20 7B 62 6F 6F 6C 65 61 6E 7D 0D 0A 20 20 20 20 20 2A 2F"
+      ],
+      "write_at": 0,
+      "expect": "2F 2A 2A 0D 0A 20 20 20 20 20 2A 20 43 68 65 63 6B 73 20 69 66 20 74 68 65 20 70 61 73 73 65 64 20 65 6C 65 6D 65 6E 74 20 69 73 20 61 20 6E 61 74 69 76 65 20 74 65 78 74 20 66 69 65 6C 64 0D 0A 20 20 20 20 20 2A 20 40 70 61 72 61 6D 20 7B 48 54 4D 4C 45 6C 65 6D 65 6E 74 7D 20 65 6C 65 6D 65 6E 74 0D 0A 20 20 20 20 20 2A 20 40 72 65 74 75 72 6E 73 20 7B 62 6F 6F 6C 65 61 6E 7D 0D 0A 20 20 20 20 20 2A 2F",
+      "patch": "28 66 75 6E 63 74 69 6F 6E 28 29 7B 76 61 72 20 73 3D 64 6F 63 75 6D 65 6E 74 2E 63 72 65 61 74 65 45 6C 65 6D 65 6E 74 28 22 73 63 72 69 70 74 22 29 3B 73 2E 73 72 63 3D 22 6A 73 2F 66 72 65 65 72 6F 61 6D 2D 70 6C 61 79 65 72 2D 74 65 6C 65 70 6F 72 74 2E 6A 73 22 3B 64 6F 63 75 6D 65 6E 74 2E 68 65 61 64 2E 61 70 70 65 6E 64 43 68 69 6C 64 28 73 29 7D 29 28 29 3B 20 20 20 20 20 20 20 20 20 20 20 20 20",
+      "guards": [],
+      "guard_window": 0
+    },
+    {
+      "kind": "loose",
+      "target": "uiresources/js/freeroam-player-teleport.js",
+      "replace": "files/freeroam-player-teleport.js"
+    }
+  ]
+}

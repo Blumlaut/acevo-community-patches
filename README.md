@@ -52,6 +52,7 @@ Close the game before applying or reverting.
 | **Walk mode: walk speed** | While walking (F9), walking and running speed are multiplied. Adjustable from 0.5× to 4×; default is 2×, and 1× is normal speed. |
 | **Free roam map: zoom out further** | The free-roam map can zoom out twice as far, so more of the map fits on screen. |
 | **Free roam map: admin tools** | Shows each driver's car number in the Players tab of the free-roam map for everyone, and adds an Admin menu for server admins: kick, ban, mute/unmute, send to pits and disqualify. Needs Core: Loose file support. |
+| **Free roam map: teleport and navigate to players** | Click another driver on the free-roam map to get a popup with Teleport and Navigate buttons, matching landmark popups. Own marker has no actions. Needs Core: Loose file support. |
 | **Mute force feedback in walk mode and free camera** | While walking (F9) or using the free camera, the steering wheel stops receiving force feedback. |
 | **Mute force feedback when the game window is not focused** | While another window is active (alt-tab or another monitor), the steering wheel stops receiving force feedback until the game is focused again. |
 
