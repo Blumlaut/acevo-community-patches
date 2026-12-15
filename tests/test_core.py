@@ -11,8 +11,10 @@ import hashlib
 import json
 import pathlib
 import struct
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from acpatches import engine, patterns
 from acpatches import recipe as recipemod
@@ -1066,6 +1068,44 @@ class LoosePatchTests(Base):
         self.assertTrue(
             any("both write the loose file" in error for plan in plans for error in plan.errors)
         )
+
+
+class RunningProcessTests(unittest.TestCase):
+    def test_empty_name_is_not_running(self):
+        from acpatches import target
+
+        self.assertFalse(target.is_running(""))
+
+    def test_non_windows_never_reports_running(self):
+        from acpatches import target
+
+        with mock.patch.object(target.sys, "platform", "linux"):
+            self.assertFalse(target.is_running())
+
+    def test_matches_name_case_insensitively(self):
+        from acpatches import target
+
+        with mock.patch.object(target.sys, "platform", "win32"), mock.patch.object(
+            target, "_running_executable_names", return_value={"assettocorsaevo.exe"}
+        ):
+            self.assertTrue(target.is_running("AssettoCorsaEVO.exe"))
+            self.assertFalse(target.is_running("Other.exe"))
+
+    def test_snapshot_failure_is_not_running(self):
+        from acpatches import target
+
+        with mock.patch.object(target.sys, "platform", "win32"), mock.patch.object(
+            target, "_running_executable_names", side_effect=OSError("no snapshot")
+        ):
+            self.assertFalse(target.is_running())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows process snapshot")
+    def test_sees_current_process_and_absent_process(self):
+        from acpatches import target
+
+        own_name = pathlib.Path(sys.executable).name
+        self.assertTrue(target.is_running(own_name.upper()))
+        self.assertFalse(target.is_running("definitely-not-running-xyz.exe"))
 
 
 class RealExecutableTests(unittest.TestCase):
