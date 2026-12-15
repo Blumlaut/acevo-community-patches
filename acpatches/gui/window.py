@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import engine, presets
+from .. import __version__, engine, presets, updates
 from ..recipe import RecipeError
 from ..store import Store
 from . import scanner
@@ -207,6 +207,7 @@ class MainWindow(QMainWindow):
         self._injected_install = install
         self.pool = QThreadPool.globalInstance()
         self._busy = False
+        self._update_box: QMessageBox | None = None
         self.preset_path = (
             pathlib.Path(preset_path) if preset_path else presets.default_path()
         )
@@ -1195,6 +1196,42 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     # -- misc ------------------------------------------------------------
+    def check_for_updates(self) -> None:
+        """Check GitHub in the background; stay silent on any failure."""
+        task = Task(lambda: updates.check_for_update(__version__))
+        task.signals.finished.connect(self._on_update_checked)
+        task.signals.failed.connect(lambda _message: None)
+        self.pool.start(task)
+
+    def _on_update_checked(self, info: updates.UpdateInfo | None) -> None:
+        if info is not None:
+            self._show_update_popup(info)
+
+    def _show_update_popup(self, info: updates.UpdateInfo) -> None:
+        url = info.releases_url
+        box = QMessageBox(self)
+        box.setWindowTitle("Update available")
+        box.setIcon(QMessageBox.Information)
+        box.setTextFormat(Qt.RichText)
+        box.setText(
+            f"<b>A newer version is available: v{html.escape(info.latest)}</b><br><br>"
+            f"You have v{html.escape(info.current)}.<br>"
+            f"<a href='{html.escape(url)}'>{html.escape(url)}</a>"
+        )
+        box.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        label = box.findChild(QLabel, "qt_msgbox_label")
+        if label is not None:
+            label.setOpenExternalLinks(True)
+        open_button = box.addButton("Open releases", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Close)
+        box.setWindowModality(Qt.NonModal)
+        box.setAttribute(Qt.WA_DeleteOnClose, True)
+        box.buttonClicked.connect(
+            lambda button: QDesktopServices.openUrl(url) if button is open_button else None
+        )
+        self._update_box = box
+        box.show()
+
     def _open_folder(self) -> None:
         QDesktopServices.openUrl(f"file:///{self.patch_dir.resolve().as_posix()}")
 

@@ -427,6 +427,26 @@ class WindowTests(Base):
         self.assertIn("https://github.com/Blumlaut/acevo-community-patches", captured["text"])
         self.assertIn("Open GitHub", captured["buttons"])
 
+    def test_update_popup_links_to_releases(self):
+        from acpatches import updates
+
+        self.window._on_update_checked(
+            updates.UpdateInfo(current="0.7.1", latest="0.8.0")
+        )
+        self.app.processEvents()
+        box = self.window._update_box
+        self.assertIsNotNone(box)
+        self.assertEqual(box.windowTitle(), "Update available")
+        self.assertIn("v0.8.0", box.text())
+        self.assertIn("v0.7.1", box.text())
+        self.assertIn(updates.RELEASES_URL, box.text())
+        self.assertEqual(box.windowModality(), Qt.NonModal)
+        box.close()
+        self.window._update_box = None
+
+        self.window._on_update_checked(None)
+        self.assertIsNone(self.window._update_box)
+
     def test_checkbox_toggle_via_model(self):
         result = scanner.scan(self.lib, self.window._install(), None)
         self.window.model.set_rows(result.rows)

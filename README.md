@@ -40,6 +40,10 @@ becomes **Update checked**. This updates the applied patch without reverting it 
 
 Close the game before applying or reverting.
 
+On launch, the app briefly checks GitHub for a newer release. If one exists, it shows a
+small notice linking to the releases page; it never downloads or installs updates
+automatically.
+
 ## Patches
 
 | Patch | What it does |

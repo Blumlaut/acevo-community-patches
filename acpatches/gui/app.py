@@ -126,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     window.show()
+    window.check_for_updates()
     return app.exec()
 
 

@@ -107,7 +107,11 @@ result. Build, then sign, then zip. Options, costs and CI wiring:
 
 ## Releasing
 
-1. Bump `version` in `pyproject.toml` and the status line in `README.md`.
+The app's startup update check compares `__version__` in `acpatches/__init__.py` with the
+latest GitHub release tag, so keep both version fields in sync and tag releases as
+`vX.Y.Z`.
+
+1. Bump `version` in `pyproject.toml` and `__version__` in `acpatches/__init__.py`.
 2. `git tag vX.Y.Z && git push --tags`
 3. Build the zip, then create the release and attach it:
 
