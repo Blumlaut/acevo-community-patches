@@ -37,11 +37,48 @@ if (-not $OutputDir) { $OutputDir = Join-Path $root "dist" }
 $work = Join-Path $root "build"
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
+# A PE with no version resource looks like a packed dropper to antivirus heuristics.
+$parts = @($pyproject -split '\.' | ForEach-Object { [int]($_ -replace '\D', '') })
+while ($parts.Count -lt 4) { $parts += 0 }
+$fileVersion = $parts[0..3] -join ', '
+$versionFile = Join-Path $work "version-info.txt"
+$versionInfo = @"
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=($fileVersion),
+    prodvers=($fileVersion),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable('040904B0', [
+        StringStruct('CompanyName', 'Blumlaut'),
+        StringStruct('FileDescription', 'AC Evo Community Patches'),
+        StringStruct('FileVersion', '$pyproject'),
+        StringStruct('InternalName', '$Name'),
+        StringStruct('LegalCopyright', 'MIT License'),
+        StringStruct('OriginalFilename', '$Name.exe'),
+        StringStruct('ProductName', 'AC Evo Community Patches'),
+        StringStruct('ProductVersion', '$pyproject')
+      ])
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+"@
+[IO.File]::WriteAllText($versionFile, $versionInfo, [Text.UTF8Encoding]::new($false))
+
 Push-Location $root
 try {
     # --add-data wants absolute source paths, or PyInstaller resolves them next to the spec.
     python -m PyInstaller --noconfirm --clean --windowed `
         --name $Name `
+        --version-file $versionFile `
         --distpath $OutputDir `
         --workpath $work `
         --specpath $work `

@@ -94,15 +94,18 @@ the headless path (fallback fonts, fine for layout checks).
 
 `build.ps1` runs PyInstaller and refuses to build when `pyproject.toml` and
 `acpatches/__init__.py` disagree on the version; pass `-ExpectedVersion vX.Y.Z` to also
-fail when the checkout is not the tag being released. The result is a folder in `dist/`
-(about 60 MB) with the executable plus `_internal`. The app looks for `patches` inside
-`_internal`, next to the executable, or in its bundle, so a frozen build finds its own
-library.
+fail when the checkout is not the tag being released. It writes a PyInstaller version
+resource so the executable carries product name, version and company metadata in its PE
+header. The result is a folder in `dist/` (about 60 MB) with the executable plus `_internal`.
+The app looks for `patches` inside `_internal`, next to the executable, or in its bundle, so
+a frozen build finds its own library.
 
 Order matters: build, then sign, then zip. The zip is what gets attached to a release, so
-signing it afterwards does nothing. `--add-data` needs absolute source paths, or PyInstaller
-resolves them next to the spec file. Use `--onefile` only if you accept a slower start,
-since every launch unpacks to a temp directory.
+signing it afterwards does nothing. `zip.ps1` also writes `ACEVO-Community-Patches-win64.zip.sha256`
+next to the zip and the workflow attaches both files. `--add-data` needs absolute source
+paths, or PyInstaller resolves them next to the spec file. Use `--onefile` only if you accept
+a slower start, since every launch unpacks to a temp directory, and single-file builds get
+flagged by antivirus far more often.
 
 ## Signing
 
@@ -120,11 +123,12 @@ latest GitHub release tag, so keep both version fields in sync and tag releases 
 1. Bump `version` in `pyproject.toml` and `__version__` in `acpatches/__init__.py`.
 2. `git tag vX.Y.Z && git push --tags`
 3. The `release` workflow builds the tag, signs it when a certificate is configured, zips
-   it as `ACEVO-Community-Patches-win64.zip` and creates the GitHub release with the asset
-   attached. The asset name stays fixed, so `releases/latest/download/<name>` keeps working.
+   it as `ACEVO-Community-Patches-win64.zip` with a `.sha256` next to it and creates the
+   GitHub release with both assets attached. The asset name stays fixed, so
+   `releases/latest/download/<name>` keeps working.
 
 Run the workflow by hand (Actions → release → Run workflow) to check a build without
-publishing a release; the zip comes out as a workflow artifact.
+publishing a release; the zip and checksum come out as a workflow artifact.
 
 ## Conventions
 

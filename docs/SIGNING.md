@@ -10,30 +10,62 @@ certificate itself.
 | --- | --- |
 | Shows a publisher name instead of "unknown publisher" | Guarantee that SmartScreen stays quiet |
 | Proves the file was not modified after signing | Scan for malware |
-| Keeps that proof after the certificate expires (with a timestamp) | Make an unsigned reputation appear overnight |
+| Keeps that proof after the certificate expires (with a timestamp) | Carry reputation over from an unsigned build |
 
-SmartScreen is reputation-based. A brand-new certificate — including an expensive one —
-still gets warnings until enough people download the file. Extended Validation (EV)
-certificates are treated more favourably sooner. So signing is a thing to do *before*
-promoting a release, not a switch that removes the warning on day one.
+SmartScreen is reputation-based. An unsigned file builds its own reputation for that exact
+file hash, so every release starts from zero. A signed file ties its reputation to the
+publisher, so reputation built by earlier releases can carry over once enough of them have
+downloaded cleanly. A brand-new certificate still warns on its first downloads. Extended
+Validation (EV) certificates used to skip that wait; Microsoft no longer gives them any
+SmartScreen advantage, so paying extra for EV only helps with procurement policies.
+
+Windows 11's Smart App Control is stricter still: it blocks unsigned executables outright,
+regardless of reputation. Only a trusted signature helps there.
+
+## Ways to avoid the warning
+
+| Option | Cost | First-download warning | Notes |
+| --- | --- | --- | --- |
+| **Microsoft Store (MSIX)** | free for individuals | none | Store packages are re-signed by Microsoft and carry its reputation. Needs an MSIX package, identity checks with a government ID and Store review. |
+| **SignPath Foundation** | free for OSS | still possible until reputation builds | They hold the key and sign in CI. Publishes as *SignPath Foundation*. Requires a public OSS repo, an OSI licence (we have MIT), an existing release and an accepted application. |
+| Azure Artifact Signing (was Trusted Signing) | ~$10 / month | still possible until reputation builds | Cloud signing with your own name, generally available since January 2026, individual identity validation through an Azure billing account. |
+| Certum open-source certificate | ~€50–100 / year | still possible until reputation builds | Cheapest own-name option for OSS, with their cloud/token service. |
+| Standard OV certificate | ~$200–400 / year | still possible until reputation builds | No advantage over the cheaper options for SmartScreen. |
+| EV certificate | ~$300–600 / year | still possible until reputation builds | No longer treated better by SmartScreen. |
+| Nothing (current state) | free | always, per release | Smart App Control blocks it on machines where that is on. |
+
+For a free tool, the two free routes are **SignPath Foundation** (same zip download, signed
+exe) and the **Microsoft Store** (no download warning at all, but MSIX packaging and Store
+review). Nothing free puts a certificate in your own name: SignPath Foundation holds the key
+and is the publisher, which is why they vet the project and review each signing request.
+
+## Smaller things that help without a certificate
+
+- **Checksums.** The release includes `ACEVO-Community-Patches-win64.zip.sha256`. Users can
+  confirm the download with `Get-FileHash`, and it makes "Run anyway" a considered choice.
+- **Version resource in the exe.** `tools/build.ps1` embeds product name, version, company
+  and copyright in the executable. A PE with no metadata looks like a packed dropper to
+  antivirus heuristics.
+- **`--onedir`, no `--onefile`.** Single-file PyInstaller builds are far more often flagged.
+- **Unblock the zip.** SmartScreen only inspects files carrying the download zone flag. In
+  Explorer: right-click the zip → Properties → Unblock, or in PowerShell:
+  `Unblock-File .\ACEVO-Community-Patches-win64.zip`, then extract. This clears the prompt
+  on most machines; it does nothing where Smart App Control is enforcing signatures.
+- **Stay out of antivirus verdicts.** SmartScreen leans on Defender verdicts, and PyInstaller
+  bootloaders do collect false positives. If Defender flags a release, submit it at the
+  [Microsoft Security Intelligence portal](https://www.microsoft.com/en-us/wdsi/filesubmission).
+  That portal is for malware verdicts, not SmartScreen reputation — there is no way to
+  submit a file to clear a SmartScreen prompt.
+- **Package managers.** A winget or Scoop entry reaches users without a browser download,
+  so the download flag usually never gets attached.
+- **Repeat downloads.** Reputation for a hash builds organically with download volume. It
+  takes hundreds of clean downloads over weeks, and starts over with each new build.
 
 ## What a certificate costs, and the 2023 rule
 
 Since June 2023, CAs are not allowed to hand out plain files with the private key inside.
 The key has to live in an HSM or a provider's cloud. That means a USB token or a cloud
 signing service, and it means CI can only sign through one of those.
-
-| Option | Roughly | Notes |
-| --- | --- | --- |
-| **SignPath Foundation** | free for open source | The realistic route for this project. They hold the key and sign in CI. Requires a public OSS repo, an OSI licence (we have MIT), an existing release and an accepted application. The publisher on the signature is *SignPath Foundation*, not you. |
-| Certum open-source certificate | ~€50–100 / year | Cheap individual option for OSS, with their cloud/token service. |
-| Azure Artifact Signing (was Trusted Signing) | ~$10 / month | Cloud signing, generally available since January 2026, individual identity validation through an Azure billing account. Signatures carry your own name, but it is not free. |
-| Standard OV certificate | ~$200–400 / year | Identity validation; reputation still builds over time. |
-| EV certificate | ~$300–600 / year | Fastest path to SmartScreen trust. |
-
-For an individual maintaining a free tool, **SignPath Foundation** is the sensible first
-try. Nothing free gives a certificate in your own name: SignPath Foundation holds the key
-and is the publisher, which is why they vet the project and review each signing request.
 
 ## Signing locally
 

@@ -23,4 +23,9 @@ Remove-Item -LiteralPath $OutputPath -ErrorAction SilentlyContinue
 # Zip the contents, so unzipping anywhere puts the executable on top.
 Compress-Archive -Path (Join-Path $SourceDir "*") -DestinationPath $OutputPath -CompressionLevel Optimal
 
+$hash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$checksumPath = "$OutputPath.sha256"
+[IO.File]::WriteAllText($checksumPath, "$hash  $(Split-Path $OutputPath -Leaf)`n", [Text.UTF8Encoding]::new($false))
+
 Write-Host "Zipped $OutputPath"
+Write-Host "Wrote $checksumPath"

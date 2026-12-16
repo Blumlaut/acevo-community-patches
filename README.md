@@ -23,6 +23,12 @@ There is nothing else to install. The game folder is found automatically through
 if it isn't, the app will let you point at it once and remembers it.
 
 > Windows may warn that the app is from an unrecognised publisher, because the code is not signed. Choose **More info → Run anyway** if you are comfortable with that.
+>
+> To clear that download flag instead: right-click the zip, open **Properties**, tick
+> **Unblock** and apply it before extracting, or run
+> `Unblock-File .\ACEVO-Community-Patches-win64.zip` in PowerShell first. Each release page
+> also has a `.sha256` file, so you can compare it with
+> `Get-FileHash .\ACEVO-Community-Patches-win64.zip -Algorithm SHA256`.
 
 ## Using it
 
