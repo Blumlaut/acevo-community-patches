@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "acpatches"
-version = "0.8.2"
+version = "0.8.3"
 description = "Small, reversible patches for Assetto Corsa EVO"
 readme = "README.md"
 requires-python = ">=3.9"
