@@ -252,6 +252,65 @@ class PackagePatchTests(unittest.TestCase):
         self.assertEqual(entry["files"][0]["kind"], "kspkg")
         self.assertEqual(entry["files"][0]["changes"][0]["orig"], "0000f042")
 
+    def test_multiple_changes_to_one_package_entry_apply_together(self):
+        folder = self.lib / "two-changes"
+        folder.mkdir()
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "two-changes",
+                    "name": "Two changes in one entry",
+                    "version": "1.0.0",
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "container": "content.kspkg",
+                            "file": r"content\tracks\eifel\wall.mesh",
+                            "anchors": ["4D 45 53 48"],
+                            "write_at": 16,
+                            "expect": "00 00 F0 42",
+                            "patch": "00 00 70 42",
+                        },
+                        {
+                            "kind": "bytes",
+                            "container": "content.kspkg",
+                            "file": r"content\tracks\eifel\wall.mesh",
+                            "anchors": ["4D 45 53 48"],
+                            "write_at": 24,
+                            "expect": "00 00 00 00",
+                            "patch": "01 02 03 04",
+                        },
+                    ],
+                }
+            )
+        )
+        recipe = recipemod.load_recipe(folder / "recipe.json")
+        before = self.entry_bytes(r"content\tracks\eifel\wall.mesh")
+        original_digest = hashlib.sha256(self.pkg.read_bytes()).hexdigest()
+        results = engine.apply_plans(
+            engine.plan_set([recipe], self.install, self.store.load()), self.store
+        )
+        self.assertEqual(results[0]["status"], "applied")
+        after = self.entry_bytes(r"content\tracks\eifel\wall.mesh")
+        self.assertEqual(after[32:36], bytes.fromhex("00007042"))
+        self.assertEqual(after[40:44], bytes.fromhex("01020304"))
+        self.assertEqual(after[:32], before[:32])
+        self.assertEqual(after[36:40], before[36:40])
+        self.assertEqual(after[44:], before[44:])
+
+        state_entry = self.store.load()["patches"]["two-changes"]
+        self.assertEqual(len(state_entry["files"]), 1)
+        self.assertEqual(len(state_entry["files"][0]["changes"]), 2)
+        applied_plan = engine.plan_recipe(recipe, self.install, state_entry)
+        self.assertTrue(applied_plan.ok, applied_plan.errors)
+        self.assertTrue(applied_plan.applied)
+        self.assertEqual(engine.status(self.store)[0]["status"], "applied")
+
+        result = engine.revert_patch(self.store, "two-changes")
+        self.assertEqual(result["status"], "reverted")
+        self.assertEqual(hashlib.sha256(self.pkg.read_bytes()).hexdigest(), original_digest)
+
     def test_revert_restores_the_package_exactly(self):
         original = hashlib.sha256(self.pkg.read_bytes()).hexdigest()
         engine.apply_plans(

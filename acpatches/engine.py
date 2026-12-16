@@ -447,6 +447,44 @@ def plan_recipe(
     return plan
 
 
+def _state_matches(change: Change, file_entry: dict, relative: str) -> bool:
+    """Whether a recorded file entry is the one a recipe change edited."""
+    if change.container:
+        expected_kind = "payload" if change.kind == "payload" else "kspkg"
+        if file_entry.get("kind") != expected_kind:
+            return False
+        return file_entry.get("entry", "").replace("/", "\\").casefold() == (
+            change.file.replace("/", "\\").casefold()
+        )
+    recorded_path = pathlib.Path(file_entry.get("path", "")).as_posix().lower()
+    relative_path = pathlib.PurePath(relative).as_posix().lower()
+    if change.kind == "loose":
+        return recorded_path == relative_path
+    return recorded_path.endswith(relative_path)
+
+
+def _match_recorded_change(
+    change: Change,
+    file_entry: dict,
+    used_changes: set[tuple[int, int]],
+    position: int,
+) -> tuple[int, dict] | None:
+    """Pick the unused recorded change for a recipe's bytes change."""
+    for change_index, recorded in enumerate(file_entry.get("changes") or []):
+        if (position, change_index) in used_changes:
+            continue
+        try:
+            recorded_patch = bytes.fromhex(recorded.get("patch", ""))
+            recorded_orig = bytes.fromhex(
+                recorded.get("orig") or change.expect.hex()
+            )
+        except ValueError:
+            continue
+        if recorded_patch == change.patch and recorded_orig == change.expect:
+            return change_index, recorded
+    return None
+
+
 def _hits_from_state(
     plan: Plan, entry: dict, cache: dict | None = None
 ) -> None:
@@ -454,11 +492,14 @@ def _hits_from_state(
 
     Scanning cannot work after the patch is applied (its anchor bytes are gone),
     so a previously applied patch is always resolved from the state file, and
-    verified byte by byte against the file as it is now.
+    verified byte by byte against the file as it is now. Several bytes changes
+    can share one recorded container entry, so changes are matched inside the
+    entry as well as across entries.
     """
     recorded: list[dict] = list(entry.get("files") or [])
     try:
-        used: set[int] = set()
+        used_entries: set[int] = set()
+        used_changes: set[tuple[int, int]] = set()
         for index, change in enumerate(plan.recipe.changes):
             if change.container:
                 relative = change.container
@@ -467,39 +508,31 @@ def _hits_from_state(
             else:
                 relative = change.target or change.file
             path = plan.install.path_of(relative)
-            match_position = None
+            matched = None
             for position, file_entry in enumerate(recorded):
-                if position in used:
+                if not _state_matches(change, file_entry, relative):
                     continue
-                if change.container:
-                    expected_kind = "payload" if change.kind == "payload" else "kspkg"
-                    if file_entry.get("kind") != expected_kind:
-                        continue
-                    if file_entry.get("entry", "").replace("/", "\\").casefold() != (
-                        change.file.replace("/", "\\").casefold()
-                    ):
-                        continue
-                elif change.kind == "loose":
-                    if pathlib.Path(file_entry.get("path", "")).as_posix().lower() != (
-                        pathlib.PurePath(relative).as_posix().lower()
-                    ):
-                        continue
-                elif not pathlib.Path(
-                    file_entry.get("path", "")
-                ).as_posix().lower().endswith(
-                    pathlib.PurePath(relative).as_posix().lower()
-                ):
-                    continue
-                match_position = position
-                break
-            if match_position is None:
+                if change.kind == "bytes":
+                    found = _match_recorded_change(
+                        change, file_entry, used_changes, position
+                    )
+                    if found is not None:
+                        matched = (position, file_entry, found[0], found[1])
+                        break
+                elif position not in used_entries:
+                    matched = (position, file_entry, None, None)
+                    break
+            if matched is None:
                 plan.hits.append(
                     Hit(index, change, path, None, NOT_FOUND, "no recorded state for this change")
                 )
                 plan.errors.append(f"{relative}: no recorded state; apply state is incomplete")
                 continue
-            used.add(match_position)
-            file_entry = recorded[match_position]
+            match_position, file_entry, change_index, change_entry = matched
+            if change.kind == "bytes":
+                used_changes.add((match_position, change_index))
+            else:
+                used_entries.add(match_position)
             if not path.is_file():
                 plan.hits.append(Hit(index, change, path, None, NOT_FOUND, "file is missing"))
                 plan.errors.append(f"{relative}: file is missing")
@@ -525,7 +558,6 @@ def _hits_from_state(
                     plan.errors.append(f"{relative}: {exc}")
                     continue
             if change.kind == "bytes":
-                change_entry = (file_entry.get("changes") or [{}])[0]
                 offset = int(change_entry.get("offset", 0))
                 patch = bytes.fromhex((change_entry.get("patch") or change.patch.hex()))
                 orig = bytes.fromhex((change_entry.get("orig") or change.expect.hex()))
@@ -1213,27 +1245,56 @@ def apply_plans(
                 )
                 offset = hit.offset
                 original = payload[offset : offset + len(change.patch)]
-                patched = bytearray(payload)
-                patched[offset : offset + len(change.patch)] = change.patch
-                patched = bytes(patched)
-                entry_files.append(
-                    {
-                        "kind": "kspkg",
-                        "path": change.container,
-                        "entry": entry_path,
-                        "entry_sha256_before": _sha(payload),
-                        "entry_sha256_after": _sha(patched),
-                        "changes": [
-                            {
-                                "offset": offset,
-                                "length": len(change.patch),
-                                "orig": original.hex(),
-                                "patch": change.patch.hex(),
-                            }
-                        ],
-                    }
+                key = _container_key(change.container or "", entry_path)
+                existing_position = next(
+                    (
+                        position
+                        for position, existing in enumerate(entry_files)
+                        if existing.get("kind") == "kspkg"
+                        and _container_key(
+                            existing.get("path", ""), existing.get("entry", "")
+                        )
+                        == key
+                    ),
+                    None,
                 )
-                payloads[len(entry_files) - 1] = patched
+                if existing_position is None:
+                    patched = bytearray(payload)
+                    patched[offset : offset + len(change.patch)] = change.patch
+                    patched = bytes(patched)
+                    entry_files.append(
+                        {
+                            "kind": "kspkg",
+                            "path": change.container,
+                            "entry": entry_path,
+                            "entry_sha256_before": _sha(payload),
+                            "entry_sha256_after": _sha(patched),
+                            "changes": [
+                                {
+                                    "offset": offset,
+                                    "length": len(change.patch),
+                                    "orig": original.hex(),
+                                    "patch": change.patch.hex(),
+                                }
+                            ],
+                        }
+                    )
+                    payloads[len(entry_files) - 1] = patched
+                else:
+                    entry = entry_files[existing_position]
+                    patched = bytearray(payloads[existing_position])
+                    patched[offset : offset + len(change.patch)] = change.patch
+                    patched = bytes(patched)
+                    entry["changes"].append(
+                        {
+                            "offset": offset,
+                            "length": len(change.patch),
+                            "orig": original.hex(),
+                            "patch": change.patch.hex(),
+                        }
+                    )
+                    entry["entry_sha256_after"] = _sha(patched)
+                    payloads[existing_position] = patched
                 continue
 
             relative = str(hit.path.relative_to(store.game_dir))
