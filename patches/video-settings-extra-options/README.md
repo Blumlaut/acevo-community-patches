@@ -1,4 +1,4 @@
-# Video settings: extra quality options
+# Video settings: unlock hidden quality options
 
 Unlocks four quality controls that the game engine already supports but does not show
 in the Video Settings screen:

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "video-settings-extra-options",
-  "name": "Video settings: extra quality options",
+  "name": "Video settings: unlock hidden quality options",
   "version": "1.0.0",
   "authors": [
     "Blumlaut"

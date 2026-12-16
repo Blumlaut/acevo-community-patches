@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "eifel-free-roam-boundary",
-  "name": "Eifel free roam: no map border",
+  "name": "Free roam: remove map border",
   "version": "1.0.0",
   "authors": [
     "Blumlaut"

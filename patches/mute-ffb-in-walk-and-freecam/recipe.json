@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "mute-ffb-in-walk-and-freecam",
-  "name": "Mute force feedback in walk mode and free camera",
+  "name": "Force feedback: mute in walk mode and free camera",
   "version": "1.0.0",
   "authors": [
     "Blumlaut"

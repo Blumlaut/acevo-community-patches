@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "walk-left-click-zoom",
-  "name": "Walk mode: FOV & zoom",
+  "name": "Walk mode: field of view and zoom",
   "version": "1.2.0",
   "authors": [
     "Blumlaut"

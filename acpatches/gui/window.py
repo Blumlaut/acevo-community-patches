@@ -1412,7 +1412,8 @@ class MainWindow(QMainWindow):
         box.setIcon(QMessageBox.Information)
         box.setTextFormat(Qt.RichText)
         box.setText(
-            "<b>AC Evo Community Patches</b><br><br>"
+            "<b>AC Evo Community Patches</b><br>"
+            f"Version {__version__}<br><br>"
             "Patches for Assetto Corsa EVO.<br>"
             "Apply what you choose, and undo it whenever you like.<br>"
             "Steam can also restore the original files at any time.<br><br>"

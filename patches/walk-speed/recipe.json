@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "walk-speed",
-  "name": "Walk mode: walk speed",
+  "name": "Walk mode: walk and run speed",
   "version": "1.0.0",
   "authors": [
     "Blumlaut"

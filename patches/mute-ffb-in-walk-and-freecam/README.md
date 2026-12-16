@@ -1,4 +1,4 @@
-# Mute force feedback in walk mode and free camera
+# Force feedback: mute in walk mode and free camera
 
 While the game is in walk mode (F9) or the free camera, the steering wheel stops
 receiving force feedback. Driving force feedback is unchanged.

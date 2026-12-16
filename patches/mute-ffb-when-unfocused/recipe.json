@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "mute-ffb-when-unfocused",
-  "name": "Mute force feedback when the game window is not focused",
+  "name": "Force feedback: mute when game is in background",
   "version": "1.0.0",
   "authors": [
     "Blumlaut"

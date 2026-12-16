@@ -1,4 +1,4 @@
-# Free roam map: driver numbers in the player list (deprecated)
+# Free roam map: show driver numbers in Players tab (deprecated)
 
 This patch is deprecated: driver numbers are now always shown by
 **Free roam map: admin tools**. If you already have this patch applied, revert it

@@ -1,4 +1,4 @@
-# Walk mode: FOV & zoom
+# Walk mode: field of view and zoom
 
 While walking (F9), hold the left mouse button to zoom in. The zoom only works when
 the game window is active and the pointer is inside it, so clicking another window or

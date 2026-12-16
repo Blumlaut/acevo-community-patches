@@ -424,7 +424,10 @@ class WindowTests(Base):
             self.window._about()
         finally:
             QMessageBox.exec = original_exec
+        from acpatches import __version__
+
         self.assertIn("https://github.com/Blumlaut/acevo-community-patches", captured["text"])
+        self.assertIn(f"Version {__version__}", captured["text"])
         self.assertIn("Open GitHub", captured["buttons"])
 
     def test_update_popup_links_to_releases(self):

@@ -1,4 +1,4 @@
-# Eifel free roam: no map border
+# Free roam: remove map border
 
 Drive out past the edge of the Eifel free-roam map instead of being turned back.
 

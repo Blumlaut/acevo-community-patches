@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "freeroam-faster-collision-loading",
+  "name": "Free roam: faster collision loading",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Reduces how much distant track collision is built before entering free roam: colliders are preloaded within 800 m of spawn points instead of 1200 m, streamed in around cars within 500 m instead of 800 m, and kept within 800 m instead of 1200 m. Collision geometry, track layout, visuals and handling are unchanged; distant colliders still build dynamically as you approach them. Eases the collision-world part of the loading screen; if you notice missing collision or hitching while driving fast, revert this patch.",
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".rdata",
+      "anchors": [
+        "00 00 D8 41 00 00 6C 42 00 00 48 44 00 00 61 44 00 40 1C 49 00 C8 AF 49 00 00 00 00"
+      ],
+      "write_at": 16,
+      "expect": "00 40 1C 49 00 C8 AF 49",
+      "patch": "00 24 74 48 00 40 1C 49",
+      "guards": [
+        "00 00 70 A7 40"
+      ],
+      "guard_window": 32
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".rdata",
+      "anchors": [
+        "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 96 44 FF FF FF FF 00 00 00 00"
+      ],
+      "write_at": 16,
+      "expect": "00 00 96 44",
+      "patch": "00 00 48 44",
+      "guards": [
+        "FF FF FF FF 00 00 00 00"
+      ],
+      "guard_window": 16
+    }
+  ]
+}

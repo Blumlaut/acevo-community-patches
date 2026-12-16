@@ -1,4 +1,4 @@
-# Walk mode: head-bob reduction
+# Walk mode: reduce head bobbing
 
 While walking (F9), the camera bobs up and down and from side to side with each
 step. This patch lets you scale that walking head-bob down so the view is steadier,

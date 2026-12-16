@@ -62,17 +62,18 @@ installs app updates automatically.
 | Patch | What it does |
 | --- | --- |
 | **Core: Loose file support** | Lets patches add extra files to the game folder and have the game load them ahead of its content archive. Patches that add loose files need this first. |
-| **Eifel free roam: no map border** | Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel, and the rule that sends you back is disabled. |
+| **Free roam: remove map border** | Lets you drive out past the edge of the Eifel free-roam map. The border wall is replaced with a flat panel, and the rule that sends you back is disabled. |
+| **Free roam: faster collision loading** | Preloads and keeps a smaller area of distant track collision around the player in free roam, so the loading screen spends less time building the collision world. |
 | **Walk mode: lower mouse sensitivity** | While walking (F9), the mouse turns a quarter as fast by default; the sensitivity is adjustable. |
-| **Walk mode: FOV & zoom** | Adjustable walking and zoomed field of view; while walking (F9), hold the left mouse button to zoom in. Only works while the game window is active. |
-| **Walk mode: head-bob reduction** | Makes the camera bob while walking steadier and lets you scale the idle sway while standing still. Adjustable from off to stronger than normal; head-bob defaults to half. |
-| **Walk mode: walk speed** | While walking (F9), walking and running speed are multiplied. Adjustable from 0.5× to 4×; default is 2×, and 1× is normal speed. |
+| **Walk mode: field of view and zoom** | Adjustable walking and zoomed field of view; while walking (F9), hold the left mouse button to zoom in. Only works while the game window is active. |
+| **Walk mode: reduce head bobbing** | Makes the camera bob while walking steadier and lets you scale the idle sway while standing still. Adjustable from off to stronger than normal; head-bob defaults to half. |
+| **Walk mode: walk and run speed** | While walking (F9), walking and running speed are multiplied. Adjustable from 0.5× to 4×; default is 2×, and 1× is normal speed. |
 | **Free roam map: zoom out further** | The free-roam map can zoom out twice as far, so more of the map fits on screen. |
 | **Free roam map: admin tools** | Shows each driver's car number in the Players tab of the free-roam map for everyone, and adds an Admin menu for server admins: kick, ban, mute/unmute, send to pits and disqualify. Needs Core: Loose file support. |
 | **Free roam map: teleport and navigate to players** | Click another driver on the free-roam map to get a popup with Teleport and Navigate buttons, matching landmark popups. Own marker has no actions. Needs Core: Loose file support. |
-| **Video settings: extra quality options** | Exposes engine settings missing from the Video Settings screen: Volumetrics and Veil can be turned Off, and Mirror View Distance and Ground Quality get their own sliders. |
-| **Mute force feedback in walk mode and free camera** | While walking (F9) or using the free camera, the steering wheel stops receiving force feedback. |
-| **Mute force feedback when the game window is not focused** | While another window is active (alt-tab or another monitor), the steering wheel stops receiving force feedback until the game is focused again. |
+| **Video settings: unlock hidden quality options** | Exposes engine settings missing from the Video Settings screen: Volumetrics and Veil can be turned Off, and Mirror View Distance and Ground Quality get their own sliders. |
+| **Force feedback: mute in walk mode and free camera** | While walking (F9) or using the free camera, the steering wheel stops receiving force feedback. |
+| **Force feedback: mute when game is in background** | While another window is active (alt-tab or another monitor), the steering wheel stops receiving force feedback until the game is focused again. |
 
 You can also place your own files in the game folder to replace the game's — no
 unpacking of the content archive needed. See

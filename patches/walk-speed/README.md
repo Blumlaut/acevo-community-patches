@@ -1,4 +1,4 @@
-# Walk mode: walk speed
+# Walk mode: walk and run speed
 
 While walking (F9), this patch lets you change how fast you move. Walking and
 running are both scaled by the same amount, so running stays faster than walking.

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "walk-head-bob",
-  "name": "Walk mode: head-bob reduction",
+  "name": "Walk mode: reduce head bobbing",
   "version": "1.1.0",
   "authors": [
     "Blumlaut"
