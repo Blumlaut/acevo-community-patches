@@ -1305,6 +1305,8 @@ class MainWindow(QMainWindow):
     def _on_patches_installed(self, report: library.UpdateReport) -> None:
         manual = self._library_manual
         self._finish_patch_sync()
+        if self.library_dir is not None:
+            self.patch_dirs = library.catalog_dirs(self.bundled_dir, self.library_dir)
         message = report.summary()
         if report.changed:
             self._pending_notice = message

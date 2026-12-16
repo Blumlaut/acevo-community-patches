@@ -447,6 +447,20 @@ class WindowTests(Base):
         self.window._on_update_checked(None)
         self.assertIsNone(self.window._update_box)
 
+    def test_patch_library_install_adds_the_downloaded_folder_to_the_catalog(self):
+        from acpatches import library
+
+        target = self.root / "downloaded" / "patches"
+        target.mkdir(parents=True)
+        self.window.library_dir = target
+        self.window.bundled_dir = self.lib
+        report = library.UpdateReport(
+            commit="a" * 40, skipped=["future: needs app v99.0.0"], library_dir=target
+        )
+        self.window._on_patches_installed(report)
+        self.assertEqual(self.window.patch_dirs, [self.lib, target])
+        self.assertIn("1 skipped", self.window.statusBar().currentMessage())
+
     def test_checkbox_toggle_via_model(self):
         result = scanner.scan(self.lib, self.window._install(), None)
         self.window.model.set_rows(result.rows)
