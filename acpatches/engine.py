@@ -463,24 +463,19 @@ def _state_matches(change: Change, file_entry: dict, relative: str) -> bool:
     return recorded_path.endswith(relative_path)
 
 
-def _match_recorded_change(
-    change: Change,
+def _next_recorded_change(
     file_entry: dict,
     used_changes: set[tuple[int, int]],
     position: int,
 ) -> tuple[int, dict] | None:
-    """Pick the unused recorded change for a recipe's bytes change."""
+    """Pick the next unused recorded change inside a file entry.
+
+    Changes are recorded in recipe order, and parameters can make the stored
+    patch bytes differ from the recipe's defaults, so matching follows order
+    rather than comparing the patched bytes.
+    """
     for change_index, recorded in enumerate(file_entry.get("changes") or []):
-        if (position, change_index) in used_changes:
-            continue
-        try:
-            recorded_patch = bytes.fromhex(recorded.get("patch", ""))
-            recorded_orig = bytes.fromhex(
-                recorded.get("orig") or change.expect.hex()
-            )
-        except ValueError:
-            continue
-        if recorded_patch == change.patch and recorded_orig == change.expect:
+        if (position, change_index) not in used_changes:
             return change_index, recorded
     return None
 
@@ -513,8 +508,8 @@ def _hits_from_state(
                 if not _state_matches(change, file_entry, relative):
                     continue
                 if change.kind == "bytes":
-                    found = _match_recorded_change(
-                        change, file_entry, used_changes, position
+                    found = _next_recorded_change(
+                        file_entry, used_changes, position
                     )
                     if found is not None:
                         matched = (position, file_entry, found[0], found[1])
