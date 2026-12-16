@@ -25,14 +25,15 @@ signing service, and it means CI can only sign through one of those.
 
 | Option | Roughly | Notes |
 | --- | --- | --- |
-| **SignPath Foundation** | free for open source | The realistic route for this project. They hold the key and sign in CI. Requires the project to be public OSS and an application to be accepted. |
+| **SignPath Foundation** | free for open source | The realistic route for this project. They hold the key and sign in CI. Requires a public OSS repo, an OSI licence (we have MIT), an existing release and an accepted application. The publisher on the signature is *SignPath Foundation*, not you. |
 | Certum open-source certificate | ~€50–100 / year | Cheap individual option for OSS, with their cloud/token service. |
+| Azure Artifact Signing (was Trusted Signing) | ~$10 / month | Cloud signing, generally available since January 2026, individual identity validation through an Azure billing account. Signatures carry your own name, but it is not free. |
 | Standard OV certificate | ~$200–400 / year | Identity validation; reputation still builds over time. |
 | EV certificate | ~$300–600 / year | Fastest path to SmartScreen trust. |
-| Azure Trusted Signing | ~$10 / month | Convenient cloud signing, but requires a business with ~3 years of verifiable history — not available to individuals. |
 
 For an individual maintaining a free tool, **SignPath Foundation** is the sensible first
-try. If that is declined, a Certum open-source certificate is the cheapest fallback.
+try. Nothing free gives a certificate in your own name: SignPath Foundation holds the key
+and is the publisher, which is why they vet the project and review each signing request.
 
 ## Signing locally
 
@@ -60,25 +61,47 @@ inside is what Windows checks.
 
 ## Wiring it into CI
 
-Store the certificate as a base64 secret and sign after building:
+The release workflow (`.github/workflows/release.yml`) builds on every `v*` tag, signs
+when a certificate is configured, zips the folder and creates the GitHub release. Signing
+is optional: with no signing configuration the build runs unsigned and the log carries a
+warning.
 
-```yaml
-- name: Sign
-  if: ${{ secrets.SIGNING_PFX_BASE64 != '' }}
-  shell: pwsh
-  run: |
-    $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
-    [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String("${{ secrets.SIGNING_PFX_BASE64 }}"))
-    try {
-      ./tools/sign.ps1 -Path dist/ACEVO-Community-Patches/ACEVO-Community-Patches.exe `
-        -PfxPath $pfx -PfxPassword "${{ secrets.SIGNING_PFX_PASSWORD }}"
-    } finally {
-      Remove-Item $pfx -Force
-    }
-```
+### SignPath Foundation
 
-If you go through SignPath, use their GitHub Action instead of a local key — that is the
-whole point of the service, and it avoids a secret at all.
+1. Apply to SignPath Foundation, create a SignPath project linked to this GitHub repository,
+   and link the predefined *GitHub.com* trusted build system to it.
+2. Add an artifact configuration for a single `<pe-file>` with `<authenticode-sign/>` and
+   make it the project's default.
+
+   ```xml
+   <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+     <pe-file path="ACEVO-Community-Patches.exe">
+       <authenticode-sign/>
+     </pe-file>
+   </artifact-configuration>
+   ```
+
+3. Set these repository values in GitHub:
+
+   | Name | Kind | Value |
+   | --- | --- | --- |
+   | `SIGNPATH_API_TOKEN` | secret | API token for a SignPath user with submitter permission |
+   | `SIGNPATH_ORGANIZATION_ID` | variable | the SignPath organization id |
+   | `SIGNPATH_PROJECT_SLUG` | variable | the project slug |
+   | `SIGNPATH_POLICY_SLUG` | variable | the signing policy slug (e.g. `release-signing`) |
+
+Each signing request waits for an approver in SignPath unless the policy allows automatic
+approval, so the release step can pause for a click.
+
+### PFX fallback
+
+For a certificate you already hold (Certum, Azure Artifact Signing exported to PFX):
+
+- `SIGNING_PFX_BASE64` — the PFX file, base64 encoded
+- `SIGNING_PFX_PASSWORD` — its password
+
+The workflow decodes the PFX into the runner's temp folder, signs with `tools/sign.ps1`
+and deletes the file afterwards. A SignPath token takes precedence when both are set.
 
 ## Self-signed certificates (testing only)
 

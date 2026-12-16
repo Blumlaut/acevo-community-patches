@@ -1,0 +1,100 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      # SignPath Foundation, or a PFX as the fallback; none of these is required to build.
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+      SIGNPATH_POLICY_SLUG: ${{ vars.SIGNPATH_POLICY_SLUG }}
+      SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+      SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e ".[gui,build]"
+
+      - name: Build
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            ./tools/build.ps1 -ExpectedVersion $env:GITHUB_REF_NAME
+          } else {
+            ./tools/build.ps1
+          }
+
+      - name: Upload unsigned executable
+        id: upload-unsigned
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-exe
+          path: dist/ACEVO-Community-Patches/ACEVO-Community-Patches.exe
+          archive: false
+
+      - name: Sign with SignPath
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ env.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          skip-decompress: true
+          output-artifact-directory: dist/signed
+
+      - name: Use signed executable
+        if: env.SIGNPATH_API_TOKEN != ''
+        shell: pwsh
+        run: Copy-Item dist/signed/ACEVO-Community-Patches.exe dist/ACEVO-Community-Patches/ACEVO-Community-Patches.exe -Force
+
+      - name: Sign with the PFX secret
+        if: env.SIGNPATH_API_TOKEN == '' && env.SIGNING_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+          try {
+            ./tools/sign.ps1 -Path dist/ACEVO-Community-Patches/ACEVO-Community-Patches.exe `
+              -PfxPath $pfx -PfxPassword $env:SIGNING_PFX_PASSWORD
+          } finally {
+            Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Note missing certificate
+        if: env.SIGNPATH_API_TOKEN == '' && env.SIGNING_PFX_BASE64 == ''
+        shell: pwsh
+        run: Write-Host "::warning title=Unsigned build::No signing secret is configured, so this build stays unsigned."
+
+      - name: Zip
+        shell: pwsh
+        run: ./tools/zip.ps1
+
+      - name: Upload zip
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ACEVO-Community-Patches-win64
+          path: dist/ACEVO-Community-Patches-win64.zip
+
+      - name: Create release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME dist/ACEVO-Community-Patches-win64.zip --title $env:GITHUB_REF_NAME --generate-notes

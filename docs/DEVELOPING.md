@@ -86,28 +86,30 @@ the headless path (fallback fonts, fine for layout checks).
 
 ## Packaging
 
-```bash
-python -m PyInstaller --noconfirm --clean --windowed \
-  --name "ACEVO-Community-Patches" \
-  --add-data "<repo>/patches;patches" \
-  --add-data "<repo>/docs;docs" \
-  tools/launcher.py
+```powershell
+.\tools\build.ps1                 # build dist\ACEVO-Community-Patches
+.\tools\sign.ps1 -Path .\dist\ACEVO-Community-Patches\ACEVO-Community-Patches.exe ...
+.\tools\zip.ps1                   # dist\ACEVO-Community-Patches-win64.zip
 ```
 
-`--add-data` needs absolute source paths, or the paths get resolved next to the spec file.
-The result is a folder in `dist/` (about 60 MB) with the executable plus `_internal`;
-zip the folder to distribute it. Use `--onefile` only if you accept a slower start, since
-every launch unpacks to a temp directory.
+`build.ps1` runs PyInstaller and refuses to build when `pyproject.toml` and
+`acpatches/__init__.py` disagree on the version; pass `-ExpectedVersion vX.Y.Z` to also
+fail when the checkout is not the tag being released. The result is a folder in `dist/`
+(about 60 MB) with the executable plus `_internal`. The app looks for `patches` inside
+`_internal`, next to the executable, or in its bundle, so a frozen build finds its own
+library.
 
-The app looks for `patches` inside `_internal`, next to the executable, or in its bundle,
-so a frozen build finds its own library.
+Order matters: build, then sign, then zip. The zip is what gets attached to a release, so
+signing it afterwards does nothing. `--add-data` needs absolute source paths, or PyInstaller
+resolves them next to the spec file. Use `--onefile` only if you accept a slower start,
+since every launch unpacks to a temp directory.
 
 ## Signing
 
 Signing needs a certificate, which this project does not currently have. The plumbing is
 ready: `tools/sign.ps1` signs with `signtool` (store thumbprint or PFX) and verifies the
-result. Build, then sign, then zip. Options, costs and CI wiring:
-[SIGNING.md](SIGNING.md).
+result. The release workflow signs automatically once a certificate is configured. Options,
+costs and CI setup: [SIGNING.md](SIGNING.md).
 
 ## Releasing
 
@@ -117,14 +119,12 @@ latest GitHub release tag, so keep both version fields in sync and tag releases 
 
 1. Bump `version` in `pyproject.toml` and `__version__` in `acpatches/__init__.py`.
 2. `git tag vX.Y.Z && git push --tags`
-3. Build the zip, then create the release and attach it:
+3. The `release` workflow builds the tag, signs it when a certificate is configured, zips
+   it as `ACEVO-Community-Patches-win64.zip` and creates the GitHub release with the asset
+   attached. The asset name stays fixed, so `releases/latest/download/<name>` keeps working.
 
-```bash
-# keep the asset name stable so releases/latest/download/<name> keeps working
-cp dist/ACEVO-Community-Patches-vX.Y.Z-win64.zip dist/ACEVO-Community-Patches-win64.zip
-gh release create vX.Y.Z dist/ACEVO-Community-Patches-win64.zip \
-  --title "..." --notes-file notes.md
-```
+Run the workflow by hand (Actions → release → Run workflow) to check a build without
+publishing a release; the zip comes out as a workflow artifact.
 
 ## Conventions
 
