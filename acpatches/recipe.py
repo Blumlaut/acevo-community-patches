@@ -14,6 +14,8 @@ import re
 import struct
 from dataclasses import dataclass, field
 
+from . import updates
+
 SCHEMA = 1
 KINDS = ("bytes", "file", "payload", "loose")
 STATES = ("active", "deprecated")
@@ -171,6 +173,7 @@ class Recipe:
     parameters: list[Parameter] = field(default_factory=list)
     values: dict = field(default_factory=dict)
     schema: int = SCHEMA
+    min_app: str = ""
 
     @property
     def deprecated(self) -> bool:
@@ -582,6 +585,7 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
     version = raw.get("version")
     if not isinstance(version, str) or not version:
         raise RecipeError(f"{path}.version: expected a non-empty string")
+    min_app = _min_app(raw.get("min_app"), f"{path}.min_app")
     state = raw.get("state", "active")
     if state not in STATES:
         raise RecipeError(
@@ -645,6 +649,7 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
         conflicts=_str_list(raw.get("conflicts"), f"{path}.conflicts"),
         changes=changes,
         parameters=parameters,
+        min_app=min_app,
     )
     used_parameters = {
         segment.param
@@ -665,14 +670,22 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
     return recipe
 
 
-def discover(directory: str | pathlib.Path) -> list[Recipe]:
-    """Load every recipe under a directory (recursively, deterministic order)."""
-    root = pathlib.Path(directory)
+def _min_app(value, where: str) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str) or not value.strip():
+        raise RecipeError(f"{where}: expected a version string such as '0.9.0'")
+    try:
+        updates.parse_version(value)
+    except ValueError:
+        raise RecipeError(f"{where}: {value!r} is not a simple version") from None
+    return value.strip().lstrip("vV")
+
+
+def _discover_dir(root: pathlib.Path) -> list[Recipe]:
     found: list[Recipe] = []
     for candidate in sorted(root.rglob("recipe.json")):
         found.append(load_recipe(candidate))
-    if not found:
-        raise RecipeError(f"no recipes found under {root}")
     seen: dict[str, pathlib.Path] = {}
     for recipe in found:
         if recipe.id in seen:
@@ -681,3 +694,26 @@ def discover(directory: str | pathlib.Path) -> list[Recipe]:
             )
         seen[recipe.id] = recipe.path
     return found
+
+
+def discover(directory: str | pathlib.Path) -> list[Recipe]:
+    """Load every recipe under a directory (recursively, deterministic order)."""
+    root = pathlib.Path(directory)
+    found = _discover_dir(root)
+    if not found:
+        raise RecipeError(f"no recipes found under {root}")
+    return found
+
+
+def discover_many(directories) -> list[Recipe]:
+    """Load several library roots; a later root overrides a patch of the same id."""
+    merged: dict[str, Recipe] = {}
+    for directory in directories:
+        root = pathlib.Path(directory)
+        if not root.is_dir():
+            continue
+        for recipe in _discover_dir(root):
+            merged[recipe.id] = recipe
+    if not merged:
+        raise RecipeError("no recipes found")
+    return list(merged.values())

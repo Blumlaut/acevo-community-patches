@@ -115,6 +115,7 @@ class PatchRow:
 @dataclass
 class ScanResult:
     patch_dir: pathlib.Path
+    patch_dirs: list[pathlib.Path] = field(default_factory=list)
     rows: list[PatchRow] = field(default_factory=list)
     game_dir: str | None = None
     build: str = ""
@@ -186,21 +187,31 @@ def _row_values(recipe: Recipe, entry: dict | None = None) -> dict:
     return values
 
 
+def _patch_dirs(value) -> list[pathlib.Path]:
+    if isinstance(value, (list, tuple)):
+        return [pathlib.Path(item) for item in value]
+    return [pathlib.Path(value)]
+
+
 def scan(
-    patch_dir: str | pathlib.Path,
+    patch_dir: str | pathlib.Path | list[pathlib.Path],
     install: Install | None = None,
     store: Store | None = None,
 ) -> ScanResult:
-    patch_dir = pathlib.Path(patch_dir)
+    dirs = _patch_dirs(patch_dir)
+    primary = dirs[0] if dirs else pathlib.Path("patches")
     result = ScanResult(
-        patch_dir=patch_dir,
+        patch_dir=primary,
+        patch_dirs=dirs,
         elevated=is_admin(),
         game_running=is_running(),
         scanned_at=datetime.datetime.now().strftime("%H:%M:%S"),
     )
 
     try:
-        recipes = recipes_mod.discover(patch_dir)
+        if not dirs:
+            raise RecipeError("no patch directory configured")
+        recipes = recipes_mod.discover_many(dirs)
     except RecipeError as exc:
         result.errors.append(str(exc))
         return result

@@ -27,12 +27,26 @@ Nothing in a recipe is executed. The engine only reads it.
 | `authors` | no | list of names |
 | `description` | no | what it does and what it does not do |
 | `state` | no | `active` (default) or `deprecated`; a deprecated patch can only be reverted, never applied or updated |
+| `min_app` | no | oldest app version that can use this patch, such as `"0.9.0"`; older apps skip it when downloading patch updates |
 | `preview` | no | optional image in the recipe folder shown in the app; defaults to `preview.png`/`.jpg`/`.jpeg`/`.webp` when present |
 | `requires` | no | patch ids that must also be applied (or already applied) |
 | `conflicts` | no | patch ids that cannot be applied together |
 | `game` | no | target executable and supported builds |
 | `parameters` | no | bounded numeric options the user can change before applying |
 | `changes` | yes | non-empty list of changes |
+
+### `min_app`
+
+Recipe `schema` already stops older apps from loading recipes that use a newer schema.
+When a patch relies on an app fix rather than a new recipe field, set `min_app` to the
+first app release that has the fix:
+
+```json
+"min_app": "0.9.0"
+```
+
+Older apps skip that patch when they sync the patch library and keep whatever copy they
+had before. Bundled patches never need it. It is a simple dotted version, with no suffix.
 
 ### `state`
 
@@ -366,9 +380,12 @@ where the newest recipe file wins by review, not by search order.
 ## State, backups, and what lives where
 
 ```
-%LOCALAPPDATA%\ACEVO-Community-Patches\<install key>\
-  state.json                    what this tool applied, with original bytes
-  backups\<patch id>\<file>.<sha>.bak    whole files, for kind "file"
+%LOCALAPPDATA%\ACEVO-Community-Patches\
+  patches\                      downloaded patch library
+  patches.json                  last synced commit and installed patch versions
+  <install key>\
+    state.json                  what this tool applied, with original bytes
+    backups\<patch id>\<file>.<sha>.bak    whole files, for kind "file"
 ```
 
 One state folder per game folder (keyed by its path), so a second install never shares a

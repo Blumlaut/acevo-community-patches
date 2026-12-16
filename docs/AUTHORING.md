@@ -277,6 +277,13 @@ Open a pull request adding `patches/<your-id>/` with:
 
 CI runs the app's tests and validates every recipe, so a broken recipe shows up in the PR.
 
+Once a pull request is merged to `main`, installed apps see the change the next time they
+check for patch updates, without a new app release. That makes `version` important: bump it
+whenever a patch changes, so applied copies show **Update available**. Recipes that need
+something only a newer app can do set `min_app` to that app version; older apps skip them.
+Deprecate a patch before removing it, so users can still revert a copy they applied
+before the folder disappears from the library.
+
 ## Development
 
 See [DEVELOPING.md](DEVELOPING.md) for the test suite, headless runs, and packaging.

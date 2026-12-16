@@ -18,6 +18,7 @@ for the app.
 | `acpatches/patterns.py` | hex/`??` pattern parsing and scanning |
 | `acpatches/kspkg.py` | `content.kspkg` reader/writer, XOR cipher, protobuf padding |
 | `acpatches/recipe.py` | recipe schema, validation, discovery |
+| `acpatches/library.py` | patch-library updates: latest commit, snapshot download, validation, install |
 | `acpatches/engine.py` | resolve, plan, apply, verify, revert, status |
 | `acpatches/store.py` | per-install state file and backups |
 | `acpatches/presets.py` | named saved setups (checked patches + options) |
@@ -44,12 +45,14 @@ Design rules worth keeping:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests      # 92 tests, ~17 s
+python -m unittest discover -s tests      # 143 tests, ~17 s
 ```
 
 - `test_core.py` — resolution, ambiguity, guards, conflicts, apply/revert, drift, builds
 - `test_kspkg.py` — package read/write against synthetic packages; payload replacement;
   whole-file hash equality after revert; read-only checks against the real package
+- `test_library.py` — patch-library sync against synthetic snapshots and a fake opener:
+  commit parsing, zip traversal, skipped recipes, rollback on failure, overlay order
 - `test_presets.py` — preset file save/load/delete and rejection of malformed data
 - `test_gui_smoke.py` — window builds, scans, checkboxes toggle via real mouse clicks,
   options/presets round-trip, apply-all/revert-all selection (skipped when PySide6 is absent)

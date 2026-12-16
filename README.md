@@ -46,9 +46,16 @@ becomes **Update checked**. This updates the applied patch without reverting it 
 
 Close the game before applying or reverting.
 
-On launch, the app briefly checks GitHub for a newer release. If one exists, it shows a
-small notice linking to the releases page; it never downloads or installs updates
-automatically.
+Patches update without a new app download. On launch the app checks whether the project
+has published newer patches since the last check, and asks whether to download them.
+Choosing **Update
+patches** downloads them, refreshes the list, and marks applied patches with **Update
+available**. You can also check again from **Help → Check for patch updates…**. What you
+have applied stays as it is until you update it.
+
+On launch, the app also briefly checks GitHub for a newer release of the app itself. If
+one exists, it shows a small notice linking to the releases page; it never downloads or
+installs app updates automatically.
 
 ## Patches
 
@@ -83,14 +90,15 @@ unpacking of the content archive needed. See
 - **The app reports an error** — the message tells you where the details were written
   (`%LOCALAPPDATA%\ACEVO-Community-Patches\gui.log`). Attach that file when reporting.
 
-Your backups and the record of what was applied live in
+Your backups, downloaded patches and the record of what was applied live in
 `%LOCALAPPDATA%\ACEVO-Community-Patches`.
 
 ## A note on trust
 
 A patch is a small text file you can read before applying. Nothing in a patch is
-executable code, and this app never downloads or runs anything by itself — it applies
-the patch folders that are in its `patches` directory.
+executable code. When you accept a patch update, the app downloads the project's `patches`
+folder from GitHub and checks every recipe before using it; it applies only the patch
+folders that are in its `patches` directory.
 
 ## Writing your own patches
 

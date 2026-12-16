@@ -12,37 +12,22 @@ import os
 import pathlib
 import sys
 
+from .. import library
 from . import scanner
 from .window import MainWindow
-
-
-def default_patch_dir() -> pathlib.Path:
-    """Where the patch library lives, for a source checkout or a frozen build."""
-    import sys
-
-    if getattr(sys, "frozen", False):
-        for base in (
-            pathlib.Path(getattr(sys, "_MEIPASS", "")) if getattr(sys, "_MEIPASS", "") else None,
-            pathlib.Path(sys.executable).resolve().parent,
-            pathlib.Path(sys.executable).resolve().parent / "_internal",
-        ):
-            if base is not None and (base / "patches").is_dir():
-                return base / "patches"
-    else:
-        source_root = pathlib.Path(__file__).resolve().parents[2]
-        candidate = source_root / "patches"
-        if candidate.is_dir():
-            return candidate
-    from ..store import data_root
-
-    return data_root() / "patches"
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="acpatches-gui", description="Apply and revert AC EVO patches."
     )
-    parser.add_argument("--patch-dir", type=pathlib.Path, default=None)
+    parser.add_argument(
+        "--patch-dir",
+        action="append",
+        type=pathlib.Path,
+        default=None,
+        help="recipe library folder (repeatable; overrides the default catalog)",
+    )
     parser.add_argument("--game-dir", default=None)
     parser.add_argument(
         "--theme", choices=["system", "light", "dark"], default="system"
@@ -90,13 +75,23 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("Blumlaut")
     colors = theme_mod.apply_theme(app, args.theme)
 
-    patch_dir = args.patch_dir or default_patch_dir()
-    window = MainWindow(patch_dir, args.game_dir, colors)
+    if args.patch_dir:
+        patch_dirs = list(args.patch_dir)
+        sync = None
+    else:
+        bundled = library.bundled_dir()
+        patch_dirs = library.catalog_dirs(bundled)
+        sync = {
+            "bundled_dir": bundled,
+            "library_dir": library.library_dir(),
+            "state_path": library.default_state_path(),
+        }
+    window = MainWindow(patch_dirs, args.game_dir, colors, **(sync or {}))
 
     if args.self_test or args.screenshot:
         install = window._install()
         store = window._store(install) if install else None
-        result = scanner.scan(patch_dir, install, store)
+        result = scanner.scan(patch_dirs, install, store)
         window.result = result
         window.model.set_rows(result.rows)
         window._update_summary()
@@ -110,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             app.processEvents()
             window._on_selection()
             window._update_actions()
-        print(f"patch dir : {patch_dir}")
+        print(f"patch dirs: {', '.join(str(d) for d in patch_dirs)}")
         print(f"game dir  : {result.game_dir or '(not found)'}")
         print(f"build     : {result.build or '-'}")
         print(f"patches   : {len(result.rows)}")
@@ -127,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
 
     window.show()
     window.check_for_updates()
+    window.check_patch_updates()
     return app.exec()
 
 

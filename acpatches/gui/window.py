@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__, engine, presets, updates
+from .. import __version__, engine, library, presets, updates
 from ..recipe import RecipeError
 from ..store import Store
 from . import scanner
@@ -188,22 +188,40 @@ class PreviewLabel(QLabel):
 class MainWindow(QMainWindow):
     def __init__(
         self,
-        patch_dir: pathlib.Path,
+        patch_dir: pathlib.Path | list[pathlib.Path],
         game_dir: str | None = None,
         theme: dict | None = None,
         install=None,
         autoscan: bool = True,
         preset_path: pathlib.Path | str | None = None,
+        library_dir: pathlib.Path | None = None,
+        bundled_dir: pathlib.Path | None = None,
+        state_path: pathlib.Path | None = None,
     ):
         super().__init__()
         self.setWindowTitle("AC Evo Community Patches")
         self.resize(1080, 660)
 
         self.settings = QSettings("Blumlaut", "ACEVO-Community-Patches")
-        self.patch_dir = pathlib.Path(patch_dir)
+        if isinstance(patch_dir, (list, tuple)):
+            self.patch_dirs = [pathlib.Path(item) for item in patch_dir]
+        else:
+            self.patch_dirs = [pathlib.Path(patch_dir)]
+        self.patch_dir = self.patch_dirs[0]
+        self.library_dir = pathlib.Path(library_dir) if library_dir else None
+        self.bundled_dir = pathlib.Path(bundled_dir) if bundled_dir else None
+        self.library_state = (
+            pathlib.Path(state_path) if state_path else library.default_state_path()
+        )
+        self._library_syncing = False
+        self._library_manual = False
+        self._pending_rescan = False
+        self._pending_notice = ""
         self.game_dir = game_dir or self.settings.value("game_dir", "", type=str) or None
         self.theme_colors = theme or {}
-        self.result = scanner.ScanResult(patch_dir=self.patch_dir)
+        self.result = scanner.ScanResult(
+            patch_dir=self.patch_dir, patch_dirs=self.patch_dirs
+        )
         self._injected_install = install
         self.pool = QThreadPool.globalInstance()
         self._busy = False
@@ -383,6 +401,12 @@ class MainWindow(QMainWindow):
         self.action_folder = QAction("Open patch folder", self)
         self.action_folder.triggered.connect(self._open_folder)
 
+        self.action_patch_updates = QAction("Check for patch updates…", self)
+        self.action_patch_updates.setEnabled(self.library_dir is not None)
+        self.action_patch_updates.triggered.connect(
+            lambda: self.check_patch_updates(manual=True)
+        )
+
         menu = self.menuBar().addMenu("&File")
         choose = QAction("Choose game folder\u2026", self)
         choose.triggered.connect(self._choose_game_dir)
@@ -395,6 +419,8 @@ class MainWindow(QMainWindow):
         menu.addAction(quit_action)
 
         help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction(self.action_patch_updates)
+        help_menu.addSeparator()
         about = QAction("About", self)
         about.triggered.connect(self._about)
         help_menu.addAction(about)
@@ -478,13 +504,13 @@ class MainWindow(QMainWindow):
         if self._busy:
             return
         self._set_busy(True, "Scanning patches…")
-        patch_dir = self.patch_dir
+        patch_dirs = list(self.patch_dirs)
 
         def work():
             # Resolving the install reads the executable, so keep it off the UI
             # thread along with the scan itself.
             install = self._install()
-            return scanner.scan(patch_dir, install, self._store(install) if install else None)
+            return scanner.scan(patch_dirs, install, self._store(install) if install else None)
 
         task = Task(work)
         task.signals.finished.connect(self._on_scan)
@@ -493,6 +519,10 @@ class MainWindow(QMainWindow):
 
     def _on_scan(self, result: scanner.ScanResult) -> None:
         self._set_busy(False)
+        if self._pending_rescan:
+            self._pending_rescan = False
+            self.refresh()
+            return
         self.result = result
         self.model.set_rows(result.rows)
         self._sync_param_values(result.rows)
@@ -503,6 +533,9 @@ class MainWindow(QMainWindow):
         self._update_actions()
         if result.errors:
             self.statusBar().showMessage("; ".join(result.errors), 12000)
+        elif self._pending_notice:
+            self.statusBar().showMessage(self._pending_notice, 12000)
+        self._pending_notice = ""
 
     def _on_task_failed(self, message: str) -> None:
         self._set_busy(False)
@@ -1197,6 +1230,113 @@ class MainWindow(QMainWindow):
         )
         self.refresh()
 
+    # -- patch library ---------------------------------------------------
+    def check_patch_updates(self, manual: bool = False) -> None:
+        """Look for a newer patches/ commit and install it in the background."""
+        if self.library_dir is None or self._library_syncing:
+            return
+        self._library_syncing = True
+        self._library_manual = manual
+        self.action_patch_updates.setEnabled(False)
+        state_path = self.library_state
+
+        def work():
+            return library.load_state(state_path), library.fetch_latest_sha()
+
+        task = Task(work)
+        task.signals.finished.connect(self._on_patch_checked)
+        task.signals.failed.connect(self._on_patch_check_failed)
+        self.pool.start(task)
+
+    def _finish_patch_sync(self) -> None:
+        self._library_syncing = False
+        self.action_patch_updates.setEnabled(self.library_dir is not None)
+
+    def _on_patch_checked(self, result) -> None:
+        state, sha = result
+        previous = str(state.get("commit") or "")
+        if sha == previous:
+            manual = self._library_manual
+            self._finish_patch_sync()
+            if manual:
+                QMessageBox.information(
+                    self, "Patch updates", "Your patches are already up to date."
+                )
+            return
+        # First launch has nothing saved yet, so install once without asking.
+        if previous and not self._ask_patch_update():
+            self._finish_patch_sync()
+            return
+        self._install_patch_updates(sha)
+
+    def _ask_patch_update(self) -> bool:
+        box = QMessageBox(self)
+        box.setWindowTitle("Patch updates available")
+        box.setIcon(QMessageBox.Question)
+        box.setText("New or updated patches are available.")
+        box.setInformativeText(
+            "Download them now? Patches you have applied stay as they are until "
+            "you update them."
+        )
+        update_button = box.addButton("Update patches", QMessageBox.AcceptRole)
+        box.addButton("Not now", QMessageBox.RejectRole)
+        box.exec()
+        return box.clickedButton() is update_button
+
+    def _install_patch_updates(self, sha: str) -> None:
+        library_dir = self.library_dir
+        bundled_dir = self.bundled_dir
+        state_path = self.library_state
+
+        def work():
+            return library.install_snapshot(
+                sha,
+                bundled_root=bundled_dir,
+                target_dir=library_dir,
+                state_path=state_path,
+                app_version=__version__,
+            )
+
+        task = Task(work)
+        task.signals.finished.connect(self._on_patches_installed)
+        task.signals.failed.connect(self._on_patch_install_failed)
+        self.pool.start(task)
+
+    def _on_patches_installed(self, report: library.UpdateReport) -> None:
+        manual = self._library_manual
+        self._finish_patch_sync()
+        message = report.summary()
+        if report.changed:
+            self._pending_notice = message
+            if self._busy:
+                self._pending_rescan = True
+            else:
+                self.refresh()
+        else:
+            self.statusBar().showMessage(message, 8000)
+            if manual:
+                QMessageBox.information(self, "Patch updates", message)
+
+    def _on_patch_check_failed(self, message: str) -> None:
+        manual = self._library_manual
+        self._finish_patch_sync()
+        if manual:
+            QMessageBox.warning(
+                self,
+                "Patch updates",
+                f"Could not check for patch updates: {message}",
+            )
+
+    def _on_patch_install_failed(self, message: str) -> None:
+        manual = self._library_manual
+        self._finish_patch_sync()
+        if manual:
+            QMessageBox.warning(
+                self,
+                "Patch updates",
+                f"Could not install patch updates: {message}",
+            )
+
     # -- misc ------------------------------------------------------------
     def check_for_updates(self) -> None:
         """Check GitHub in the background; stay silent on any failure."""
@@ -1235,7 +1375,10 @@ class MainWindow(QMainWindow):
         box.show()
 
     def _open_folder(self) -> None:
-        QDesktopServices.openUrl(f"file:///{self.patch_dir.resolve().as_posix()}")
+        folder = self.patch_dir
+        if self.library_dir is not None and self.library_dir.is_dir():
+            folder = self.library_dir
+        QDesktopServices.openUrl(f"file:///{folder.resolve().as_posix()}")
 
     def _choose_game_dir(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Select the Assetto Corsa EVO folder")
@@ -1246,7 +1389,11 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def _elevate(self) -> None:
-        args = ["--patch-dir", str(self.patch_dir)]
+        args: list[str] = []
+        # The default catalog is rebuilt from the same paths when the app starts.
+        if self.library_dir is None:
+            for directory in self.patch_dirs:
+                args += ["--patch-dir", str(directory)]
         if self.game_dir:
             args += ["--game-dir", self.game_dir]
         if relaunch_elevated(args):
