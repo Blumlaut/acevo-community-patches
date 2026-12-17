@@ -65,10 +65,20 @@ class Hit:
         "detail",
         "container",
         "entry_path",
+        "preexisting",
     )
 
     def __init__(
-        self, index, change, path, offset, state, detail="", container=None, entry_path=None
+        self,
+        index,
+        change,
+        path,
+        offset,
+        state,
+        detail="",
+        container=None,
+        entry_path=None,
+        preexisting=False,
     ):
         self.index = index
         self.change = change
@@ -78,6 +88,7 @@ class Hit:
         self.detail = detail
         self.container = container
         self.entry_path = entry_path
+        self.preexisting = preexisting
 
     def __repr__(self):  # pragma: no cover - debugging aid
         return f"<Hit {self.path.name}@{self.offset} {self.state}>"
@@ -106,6 +117,40 @@ def _write_container(game_dir, container: str, entry_path: str, payload: bytes) 
     with kspkg.KsPkg(str(_package_path(game_dir, container))) as package:
         entry = package.require(entry_path)
         package.write_payload(entry, payload)
+
+
+def _path_key(path: str | pathlib.Path) -> str:
+    return str(path).replace("\\", "/").casefold()
+
+
+def _refresh_loose_owner_hashes(
+    state: dict,
+    store: Store,
+    touched_paths: list[str],
+    *,
+    exclude_id: str | None = None,
+) -> None:
+    """Keep loose-file records in step when a dependent patch edits their file.
+
+    A loose patch owns a file it created; another patch that changes that file
+    (with a declared dependency) changes its expected digest. Update the owner
+    record to the current on-disk content after each apply/revert so status and
+    revert continue to recognise the chain.
+    """
+    keys = {_path_key(path) for path in touched_paths}
+    if not keys:
+        return
+    for patch_id, entry in state.get("patches", {}).items():
+        if patch_id == exclude_id:
+            continue
+        for file_entry in entry.get("files", []):
+            if file_entry.get("kind") != "loose":
+                continue
+            if _path_key(file_entry.get("path", "")) not in keys:
+                continue
+            target = pathlib.Path(store.game_dir) / file_entry.get("path", "")
+            if target.is_file():
+                file_entry["sha256_after"] = _sha(target.read_bytes())
 
 
 class Plan:
@@ -137,6 +182,12 @@ class Plan:
             return "not applied"
         if patched == len(self.hits):
             return "applied"
+        patched_hits = [h for h in self.hits if h.state == PATCHED]
+        if patched_hits and all(
+            h.change.kind == "loose" and getattr(h, "preexisting", False)
+            for h in patched_hits
+        ):
+            return "not applied"
         return f"partial ({patched}/{len(self.hits)} applied)"
 
 
@@ -419,15 +470,27 @@ def plan_recipe(
                         )
                     )
             elif path.exists():
+                preexisting = False
                 if not path.is_file():
                     state, detail = NOT_FOUND, "target path is not a file"
                     plan.errors.append(f"{relative}: {detail}")
                 elif _sha(path.read_bytes()) == _sha(replacement):
                     state, detail = PATCHED, ""
+                    preexisting = True
                 else:
                     state, detail = NOT_FOUND, "a file already exists there with different content"
                     plan.errors.append(f"{relative}: {detail}")
-                plan.hits.append(Hit(index, change, path, None, state, detail))
+                plan.hits.append(
+                    Hit(
+                        index,
+                        change,
+                        path,
+                        None,
+                        state,
+                        detail,
+                        preexisting=preexisting,
+                    )
+                )
             else:
                 plan.hits.append(Hit(index, change, path, None, CLEAN))
             continue
@@ -604,7 +667,19 @@ def _hits_from_state(
             else:
                 current_sha = _sha(data)
                 if current_sha == file_entry.get("sha256_after"):
-                    plan.hits.append(Hit(index, change, path, None, PATCHED))
+                    plan.hits.append(
+                        Hit(
+                            index,
+                            change,
+                            path,
+                            None,
+                            PATCHED,
+                            preexisting=bool(
+                                change.kind == "loose"
+                                and file_entry.get("preexisting")
+                            ),
+                        )
+                    )
                 elif current_sha == file_entry.get("sha256_before"):
                     plan.hits.append(Hit(index, change, path, None, CLEAN))
                 else:
@@ -702,34 +777,64 @@ def plan_set(
             if blocked in selected_ids:
                 plan.errors.append(f"conflicts with patch {blocked!r}")
 
+    applied_loose_owners: dict[str, tuple[str, bool]] = {}
+    for owner_id, entry in known.items():
+        for file_entry in entry.get("files", []):
+            if file_entry.get("kind") == "loose":
+                try:
+                    owner_path = install.path_of(file_entry.get("path", ""))
+                except Exception:
+                    continue
+                applied_loose_owners[_path_key(owner_path)] = (
+                    owner_id,
+                    bool(file_entry.get("preexisting")),
+                )
+
     loose_targets: dict[str, str] = {}
     for plan in plans:
         for hit in plan.hits:
-            if hit.change.kind != "loose" or hit.state == PATCHED:
+            if hit.change.kind != "loose":
                 continue
-            key = str(hit.path).casefold()
+            key = _path_key(hit.path)
             owner = loose_targets.get(key)
             if owner is None:
                 loose_targets[key] = plan.recipe.id
             elif owner != plan.recipe.id:
                 rel = hit.path.relative_to(install.directory)
                 for rid in (owner, plan.recipe.id):
-                    by_id[rid].errors.append(f"both write the loose file {rel}")
+                    error = f"both write the loose file {rel}"
+                    if error not in by_id[rid].errors:
+                        by_id[rid].errors.append(error)
+            applied_owner = applied_loose_owners.get(key)
+            if (
+                applied_owner is not None
+                and applied_owner[0] != plan.recipe.id
+                and not applied_owner[1]
+            ):
+                rel = hit.path.relative_to(install.directory)
+                by_id[plan.recipe.id].errors.append(
+                    f"loose file {rel} is already provided by applied patch "
+                    f"{applied_owner[0]!r}"
+                )
 
     # A patch may modify a loose file another selected patch provides, but only
     # when it declares a dependency on that patch so ordering is unambiguous.
-    loose_owners: dict[str, tuple[str, object]] = {}
+    loose_owners: dict[str, tuple[str, pathlib.Path]] = {}
     for plan in plans:
         for hit in plan.hits:
             if hit.change.kind != "loose" or hit.state not in (CLEAN, PATCHED):
                 continue
-            if hit.state == CLEAN or plan.recipe.id in applied_ids:
-                loose_owners.setdefault(str(hit.path).casefold(), (plan.recipe.id, hit.path))
+            if (
+                hit.state == CLEAN
+                or getattr(hit, "preexisting", False)
+                or plan.recipe.id in applied_ids
+            ):
+                loose_owners.setdefault(_path_key(hit.path), (plan.recipe.id, hit.path))
     for plan in plans:
         for hit in plan.hits:
             if hit.change.kind == "loose" or hit.state == PATCHED:
                 continue
-            key = str(hit.path).casefold()
+            key = _path_key(hit.path)
             owner = loose_owners.get(key)
             if not owner or owner[0] == plan.recipe.id or owner[0] in applied_ids:
                 continue
@@ -1234,7 +1339,14 @@ def apply_plans(
 
         for index, change in enumerate(recipe.changes):
             hit = next((h for h in plan.hits if h.index == index), None)
-            if hit is None or hit.state != CLEAN:
+            if hit is None:
+                continue
+            preexisting_loose = (
+                change.kind == "loose"
+                and hit.state == PATCHED
+                and getattr(hit, "preexisting", False)
+            )
+            if hit.state != CLEAN and not preexisting_loose:
                 continue
 
             if change.container and change.kind == "payload":
@@ -1326,6 +1438,16 @@ def apply_plans(
             if change.kind == "loose":
                 source = (recipe.directory / (change.replace or "")).resolve()
                 replacement = source.read_bytes()
+                if preexisting_loose:
+                    entry_files.append(
+                        {
+                            "kind": "loose",
+                            "path": relative,
+                            "sha256_after": _sha(replacement),
+                            "preexisting": True,
+                        }
+                    )
+                    continue
                 if hit.path.exists():
                     raise PatchError(f"{relative}: already exists in the game folder")
                 entry_files.append(
@@ -1400,6 +1522,8 @@ def apply_plans(
                         store.game_dir, entry["path"], entry["entry"], payloads[position]
                     )
                 elif entry["kind"] == "loose":
+                    if entry.get("preexisting"):
+                        continue
                     path.parent.mkdir(parents=True, exist_ok=True)
                     with open(path, "xb") as handle:
                         handle.write(payloads[position])
@@ -1429,6 +1553,15 @@ def apply_plans(
             )
             continue
 
+        touched_paths = [
+            entry["path"]
+            for entry in entry_files
+            if entry["kind"] in ("bytes", "file")
+            or (entry["kind"] == "loose" and not entry.get("preexisting"))
+        ]
+        _refresh_loose_owner_hashes(
+            state, store, touched_paths, exclude_id=recipe.id
+        )
         state["patches"][recipe.id]["status"] = "applied"
         store.save(state)
         results.append({"id": recipe.id, "status": "applied", "detail": ""})
@@ -1526,6 +1659,8 @@ def _rollback(store: Store, state: dict, patch_id: str) -> None:
                     store.game_dir, file_entry["path"], file_entry["entry"], bytes(edited)
                 )
             elif file_entry["kind"] == "loose":
+                if file_entry.get("preexisting"):
+                    continue
                 if path.is_file() and _sha(path.read_bytes()) == file_entry.get(
                     "sha256_after"
                 ):
@@ -1561,6 +1696,32 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
     container_writes: list[tuple[str, str, bytes]] = []
     loose_deletes: list[pathlib.Path] = []
 
+    owned_loose = {
+        _path_key(file_entry.get("path", ""))
+        for file_entry in entry.get("files", [])
+        if file_entry.get("kind") == "loose" and not file_entry.get("preexisting")
+    }
+    if owned_loose and not force:
+        dependents = sorted(
+            other_id
+            for other_id, other in state.get("patches", {}).items()
+            if other_id != patch_id
+            and any(
+                _path_key(other_file.get("path", "")) in owned_loose
+                for other_file in other.get("files", [])
+            )
+        )
+        if dependents:
+            return {
+                "id": patch_id,
+                "status": "refused",
+                "detail": (
+                    "other applied patches still use this loose file: "
+                    + ", ".join(dependents)
+                    + " - revert them first"
+                ),
+            }
+
     for file_entry in entry.get("files", []):
         path = pathlib.Path(store.game_dir) / file_entry["path"]
         if file_entry["kind"] == "loose":
@@ -1571,7 +1732,8 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
                 ):
                     drift.append(f"{file_entry['path']} was changed by something else")
                     continue
-                loose_deletes.append(path)
+                if not file_entry.get("preexisting"):
+                    loose_deletes.append(path)
             elif path.exists():
                 drift.append(f"{file_entry['path']} is not a file")
             continue
@@ -1683,6 +1845,14 @@ def revert_patch(store: Store, patch_id: str, *, force: bool = False, dry_run: b
             pass
         _remove_empty_parents(path, pathlib.Path(store.game_dir))
 
+    touched_paths = [
+        file_entry["path"]
+        for file_entry in entry.get("files", [])
+        if file_entry.get("kind") in ("bytes", "file")
+    ]
+    _refresh_loose_owner_hashes(
+        state, store, touched_paths, exclude_id=patch_id
+    )
     state["patches"].pop(patch_id, None)
     store.save(state)
     store.drop_backups(patch_id)

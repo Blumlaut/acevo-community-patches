@@ -1232,6 +1232,15 @@ class LoosePatchTests(Base):
         self.assertEqual({r["id"]: r["status"] for r in results}, {"base": "applied", "edit": "applied"})
         target = self.game / "uiresources" / "test.txt"
         self.assertEqual(target.read_bytes(), b"ALPHA BOTA GAMMA")
+        self.assertEqual(
+            {row["id"]: row["status"] for row in engine.status(self.store)},
+            {"base": "applied", "edit": "applied"},
+        )
+        _, dropped = engine.reconcile_state(self.store)
+        self.assertEqual(dropped, {})
+        refused = engine.revert_patch(self.store, "base")
+        self.assertEqual(refused["status"], "refused")
+        self.assertIn("revert them first", refused["detail"])
         self.assertEqual(engine.revert_patch(self.store, "edit")["status"], "reverted")
         self.assertEqual(target.read_bytes(), b"ALPHA BETA GAMMA")
         self.assertEqual(engine.revert_patch(self.store, "base")["status"], "reverted")
@@ -1247,6 +1256,12 @@ class LoosePatchTests(Base):
         engine.apply_plans(plans, self.store)
         target = self.game / "uiresources" / "test.txt"
         self.assertEqual(target.read_bytes(), b"new content")
+        self.assertEqual(
+            {row["id"]: row["status"] for row in engine.status(self.store)},
+            {"base": "applied", "replace": "applied"},
+        )
+        _, dropped = engine.reconcile_state(self.store)
+        self.assertEqual(dropped, {})
         self.assertEqual(engine.revert_patch(self.store, "replace")["status"], "reverted")
         self.assertEqual(target.read_bytes(), b"old")
         self.assertEqual(engine.revert_patch(self.store, "base")["status"], "reverted")
@@ -1274,6 +1289,110 @@ class LoosePatchTests(Base):
         self.assertFalse(any(plan.ok for plan in plans))
         self.assertTrue(
             any("both write the loose file" in error for plan in plans for error in plan.errors)
+        )
+
+    def test_two_selected_loose_patches_same_content_conflict(self):
+        target = self.game / "uiresources" / "same.txt"
+        target.parent.mkdir()
+        target.write_bytes(b"same")
+        first = self.make_loose("a", "uiresources/same.txt", b"same")
+        second = self.make_loose("b", "uiresources/same.txt", b"same")
+        plans = engine.plan_set([first, second], self.install, self.store.load())
+        self.assertFalse(any(plan.ok for plan in plans))
+        self.assertTrue(
+            any("both write the loose file" in error for plan in plans for error in plan.errors)
+        )
+
+    def test_preexisting_matching_loose_file_is_preserved(self):
+        from acpatches.gui import scanner
+
+        target = self.game / "uiresources" / "override.txt"
+        target.parent.mkdir()
+        target.write_bytes(b"hello")
+        recipe = self.make_loose("loose", "uiresources/override.txt", b"hello")
+        raw = json.loads(recipe.path.read_text(encoding="utf-8"))
+        raw["changes"].append(
+            {
+                "kind": "bytes",
+                "file": "AssettoCorsaEVO.exe",
+                "anchors": [ANCHOR],
+                "expect": EXPECT,
+                "patch": PATCH,
+                "guards": GUARDS,
+                "guard_window": 128,
+            }
+        )
+        recipe.path.write_text(json.dumps(raw), encoding="utf-8")
+        recipe = recipemod.load_recipe(recipe.path)
+        plan = self.plan(recipe)
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.hits[0].state, engine.PATCHED)
+        self.assertTrue(plan.hits[0].preexisting)
+        self.assertEqual(plan.describe_state(), "not applied")
+        scanned = scanner.scan(self.lib, self.install, self.store)
+        self.assertEqual(scanned.rows[0].kind, scanner.KIND_APPLICABLE)
+        self.assertIn("loose file already present", scanned.rows[0].detail)
+
+        original_exe = self.exe.read_bytes()
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        self.assertEqual(target.read_bytes(), b"hello")
+        entry = self.store.load()["patches"]["loose"]["files"][0]
+        self.assertTrue(entry["preexisting"])
+        self.assertEqual(engine.status(self.store)[0]["status"], "applied")
+
+        self.assertEqual(engine.revert_patch(self.store, "loose")["status"], "reverted")
+        self.assertEqual(target.read_bytes(), b"hello")
+        self.assertEqual(self.exe.read_bytes(), original_exe)
+
+    def test_second_loose_patch_cannot_take_over_applied_file(self):
+        first = self.make_loose("a", "uiresources/same.txt", b"same")
+        second = self.make_loose("b", "uiresources/same.txt", b"same")
+        self.assertEqual(self.apply(first)[0]["status"], "applied")
+        plans = engine.plan_set([second], self.install, self.store.load())
+        self.assertFalse(plans[0].ok)
+        self.assertTrue(
+            any("already provided by applied patch" in error for error in plans[0].errors)
+        )
+
+    def test_shared_preexisting_loose_file_both_ready_and_conflict(self):
+        from acpatches.gui import scanner
+
+        target = self.game / "uiresources" / "shared.txt"
+        target.parent.mkdir()
+        target.write_bytes(b"same")
+        (self.game / "a.ini").write_bytes(b"AAAA")
+        (self.game / "b.ini").write_bytes(b"BBBB")
+        first = self.make_loose("a", "uiresources/shared.txt", b"same")
+        second = self.make_loose("b", "uiresources/shared.txt", b"same")
+        for recipe, name, before, after in (
+            (first, "a.ini", "41 41 41 41", "42 41 41 41"),
+            (second, "b.ini", "42 42 42 42", "43 42 42 42"),
+        ):
+            raw = json.loads(recipe.path.read_text(encoding="utf-8"))
+            raw["changes"].append(
+                {
+                    "kind": "bytes",
+                    "file": name,
+                    "anchors": [before],
+                    "expect": before,
+                    "patch": after,
+                }
+            )
+            recipe.path.write_text(json.dumps(raw), encoding="utf-8")
+        first = recipemod.load_recipe(first.path)
+        second = recipemod.load_recipe(second.path)
+        scanned = scanner.scan(self.lib, self.install, self.store)
+        self.assertEqual([row.kind for row in scanned.rows], [scanner.KIND_APPLICABLE] * 2)
+        self.assertTrue(
+            all("loose file already present" in row.detail for row in scanned.rows)
+        )
+        plans = engine.plan_set([first, second], self.install, self.store.load())
+        self.assertFalse(any(plan.ok for plan in plans))
+        self.assertTrue(
+            all(
+                any("both write the loose file" in error for error in plan.errors)
+                for plan in plans
+            )
         )
 
 

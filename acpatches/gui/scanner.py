@@ -339,8 +339,14 @@ def scan(
                 detail = "; ".join(_plain_error(error) for error in plan.errors)
         else:
             states = {hit.state for hit in plan.hits}
+            patched_hits = [h for h in plan.hits if h.state == engine.PATCHED]
             if states == {engine.PATCHED}:
                 kind, detail = KIND_EXTERNAL, "already patched by another tool"
+            elif patched_hits and all(
+                h.change.kind == "loose" and getattr(h, "preexisting", False)
+                for h in patched_hits
+            ):
+                kind, detail = KIND_APPLICABLE, "loose file already present"
             elif engine.PATCHED in states:
                 kind, detail = KIND_PARTIAL, "some sites are already patched"
             else:

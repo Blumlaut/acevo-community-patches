@@ -349,8 +349,11 @@ archive, so a loose patch normally declares a dependency on that enabler.
 | `target` | yes | path inside the game folder |
 | `replace` | yes | file inside the recipe folder whose bytes become the new file |
 
-The target must not already exist with different content. Revert verifies the file is
-still the one the patch wrote, then deletes it and any empty directories it created.
+The target must not already exist with different content. If it already exists with
+exactly the same content, the patch treats it as pre-existing: applying the rest of the
+patch records it without overwriting it, and reverting leaves it in place because this
+tool did not create it. Otherwise revert verifies the file is still the one the patch
+wrote, then deletes it and any empty directories it created.
 
 Loose files can be built on:
 
@@ -358,11 +361,16 @@ Loose files can be built on:
 "requires": ["prefer-loose-overrides"]
 ```
 
-A patch with `requires` on the patch that adds a loose file can edit that file with a
-`bytes` or `file` change; both can be selected and applied together because the
-dependency order is resolved first. Two patches creating the same loose file are a
-conflict, overlapping byte edits are a conflict, and two patches changing the same file
-without a dependency between them are refused.
+A patch with `requires` on the patch that adds a loose file can edit or replace that
+file with a `bytes` or `file` change; both can be selected and applied together because
+the dependency order is resolved first. While such a dependent patch is applied, the
+loose patch's status stays applied, and reverting the loose patch is refused until the
+dependent patch is reverted first.
+
+Two selected patches cannot both declare the same loose file target, even when they
+contain identical content. A loose file already created by an applied patch also cannot
+be taken over by a second loose patch. Overlapping byte edits are a conflict, and two
+patches changing the same file without a dependency between them are refused.
 
 ## Bundling multiple changes in one patch
 
