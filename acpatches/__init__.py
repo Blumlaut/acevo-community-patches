@@ -1,3 +1,3 @@
 """AC Evo Community Patches: declarative, reversible game patches."""
 
-__version__ = "0.8.3"
+__version__ = "0.8.4"
