@@ -8,3 +8,4 @@ dist/
 *.spec
 
 .pi/
+game-builds/

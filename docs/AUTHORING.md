@@ -222,6 +222,19 @@ See [RECIPES.md](RECIPES.md#variants) for the details and validation rules. If t
 changes work on every supported build, keep one `changes` list and list all builds in
 `game.compatibility`.
 
+When the game updates, matching anchors are not enough: inserted code can contain a
+relative `CALL`, `JMP` or RIP-relative reference to a helper function whose address moved.
+Do not just add the new build to `compatibility`/`tested_with`. Compare the old and new
+clean executables with REA, split the recipe into schema `2` variants when targets or
+offsets differ, and run the repository's update check before publishing the recipe:
+
+```bash
+pip install -e ".[verify]"
+python -m acpatches.cli verify-update --old game-builds/AssettoCorsaEVO-0.10.1+release.112.exe --new game-builds/AssettoCorsaEVO-0.10.2+release.122.exe
+```
+
+See `DEVELOPING.md#updating-patches-for-a-new-game-build` for the full checklist.
+
 ## Bundling files and depending on another patch
 
 A patch can contain more than one change. `changes[]` is a bundle: every change is

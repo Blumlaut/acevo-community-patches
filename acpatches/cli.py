@@ -11,7 +11,7 @@ import json
 import pathlib
 import sys
 
-from . import engine, kspkg, recipe as recipes_mod
+from . import engine, kspkg, recipe as recipes_mod, verify as verify_mod
 from .recipe import Recipe, RecipeError
 from .store import Store
 from .target import Install, TargetError, is_admin, is_running
@@ -509,6 +509,48 @@ def cmd_info(args, install: Install | None) -> int:
 # ---------------------------------------------------------------------------
 
 
+def cmd_verify_update(args, install: Install | None) -> int:
+    try:
+        checks = verify_mod.verify_update(
+            args.patch_dir,
+            args.old,
+            args.new,
+            content_kspkg=args.content_kspkg,
+        )
+    except verify_mod.VerifyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(
+            json.dumps(
+                [
+                    {
+                        "id": check.recipe_id,
+                        "version": check.version,
+                        "ok": check.ok,
+                        "errors": check.errors,
+                        "warnings": check.warnings,
+                        "changes_checked": check.changes_checked,
+                    }
+                    for check in checks
+                ],
+                indent=2,
+            )
+        )
+    else:
+        rows = []
+        for check in checks:
+            status = "ok" if check.ok else "FAIL"
+            detail = f"{check.changes_checked} change(s)"
+            if check.warnings:
+                detail += " - " + "; ".join(check.warnings)
+            if check.errors:
+                detail += " - " + "; ".join(check.errors)
+            rows.append([check.recipe_id, check.version, status, detail])
+        print(_table(rows, ["id", "version", "result", "detail"]))
+    return 0 if all(check.ok for check in checks) else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="acpatches",
@@ -590,6 +632,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("info", help="show what a patch changes")
     p.add_argument("targets", nargs="+")
 
+    p = sub.add_parser(
+        "verify-update",
+        help="verify recipes against clean old and new game executables",
+    )
+    p.add_argument("--old", required=True, help="clean executable of the baseline build")
+    p.add_argument("--new", required=True, help="clean executable of the new build")
+    p.add_argument(
+        "--content-kspkg",
+        help="clean content.kspkg to check packaged changes as well",
+    )
+
     return parser
 
 
@@ -604,6 +657,7 @@ COMMANDS = {
     "game": cmd_game,
     "status": cmd_status,
     "info": cmd_info,
+    "verify-update": cmd_verify_update,
 }
 
 
@@ -639,7 +693,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return COMMANDS[args.command](args, install)
-    except (RecipeError, engine.PatchError, TargetError) as exc:
+    except (RecipeError, engine.PatchError, TargetError, verify_mod.VerifyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

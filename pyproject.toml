@@ -22,6 +22,7 @@ classifiers = [
 [project.optional-dependencies]
 gui = ["PySide6-Essentials>=6.5"]
 build = ["pyinstaller>=6"]
+verify = ["capstone>=5"]
 
 [project.scripts]
 acpatches = "acpatches.cli:main"

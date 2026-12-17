@@ -8,7 +8,8 @@ python -m unittest discover -s tests
 ```
 
 Python 3.9 or newer. The engine's core has no third-party dependencies; `certifi`
-supplies CA roots for network checks and PySide6 is only needed for the app.
+supplies CA roots for network checks and PySide6 is only needed for the app. The
+`verify` extra (`capstone>=5`) is only needed for `verify-update` on game updates.
 
 ## Layout
 
@@ -24,6 +25,7 @@ supplies CA roots for network checks and PySide6 is only needed for the app.
 | `acpatches/store.py` | per-install state file and backups |
 | `acpatches/presets.py` | named saved setups (checked patches + options) |
 | `acpatches/target.py` | Steam library detection, build identity, admin/running checks |
+| `acpatches/verify.py` | `verify-update`: compare recipes against old and new game executables |
 | `acpatches/cli.py` | command line |
 | `acpatches/gui/` | scanner (Qt-free), table model, window, theme, elevation |
 
@@ -46,7 +48,7 @@ Design rules worth keeping:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests      # 143 tests, ~17 s
+python -m unittest discover -s tests      # 163 tests, ~15 s
 ```
 
 - `test_core.py` — resolution, ambiguity, guards, conflicts, apply/revert, drift, builds
@@ -58,6 +60,8 @@ python -m unittest discover -s tests      # 143 tests, ~17 s
 - `test_presets.py` — preset file save/load/delete and rejection of malformed data
 - `test_gui_smoke.py` — window builds, scans, checkboxes toggle via real mouse clicks,
   options/presets round-trip, apply-all/revert-all selection (skipped when PySide6 is absent)
+- `test_verify.py` — update verification catches stale relative call targets and missing
+  variant compatibility (skipped when capstone is absent)
 
 Game-dependent tests skip automatically when the game is not installed, so CI passes
 anywhere.
@@ -65,6 +69,48 @@ anywhere.
 When adding an engine behaviour, add the failure case: an ambiguous match, a foreign
 edit, an overlapping selection, a length-changing payload. Happy-path tests do not catch
 the bugs that matter here.
+
+## Updating patches for a new game build
+
+A game update moves functions and changes code layout. Matching anchors only prove that
+the bytes at the edit site exist; inserted code can still contain a relative `CALL`,
+`JMP` or RIP-relative reference that now points at the wrong function or data. Always
+verify the update against a clean executable of the previous build as well as the new
+one:
+
+1. Keep clean, unpatched executables of supported builds in `game-builds/` (gitignored),
+   named `AssettoCorsaEVO-<full version>.exe`. After Steam installs an update, copy the new
+   clean executable there before applying any patches.
+2. Use REA (`reverse-engineer-anything` skill) to compare the affected functions between
+   the old and new binaries. Update each recipe's `compatibility` and `tested_with`, and
+   add a schema `2` variant for the new build whenever anchors, bytes, relative
+   branch/call/RIP displacements or referenced helpers/data changed. Recompute relative
+   displacements from the new clean binary — never copy them from the old build just
+   because the anchor still matches. Keep the old build's variant working.
+3. Run the update verifier with both clean executables:
+
+   ```bash
+   pip install -e ".[verify]"
+   python -m acpatches.cli verify-update --old game-builds/AssettoCorsaEVO-0.10.1+release.112.exe --new game-builds/AssettoCorsaEVO-0.10.2+release.122.exe
+   ```
+
+   Pass `--content-kspkg <unpatched content.kspkg>` to also check packaged byte and
+   payload edits. The command checks that every recipe supports the new build and lists
+   it in `tested_with`, that every old/new executable anchor resolves cleanly, and that
+   every patched instruction sequence keeps the same shape and every direct branch/call
+   target either points into the same patch region at the same offset or resolves to a
+   function with the same normalised code signature as in the baseline build.
+   RIP-relative targets are compared as internal offsets, import names or data contents.
+   Loose overrides still need a manual comparison against the new archived file (for
+   example `ingame.html` in admin tools).
+4. Run the unit tests, apply the updated patches to the clean new install, launch the
+   game, and check the newest `Saved Games/ACE/Logs/log-*.txt` for `CRASH DETECTED` or
+   `Exception thrown` before reporting the update complete. Also confirm
+   `python -m acpatches.cli validate --strict` passes.
+
+`verify-update` deliberately fails when a patch's code shape changes unexpectedly; if a
+new game build requires a real logic change, review it with REA and update the recipe
+deliberately rather than silencing the check.
 
 ## Running the app from the checkout
 

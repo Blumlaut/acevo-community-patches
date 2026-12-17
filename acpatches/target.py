@@ -151,6 +151,31 @@ def is_admin() -> bool:
         return False
 
 
+def image_version(data: bytes) -> str | None:
+    """Find the game's version string in executable bytes, if it occurs once."""
+    needle = b"+release."
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    while True:
+        at = data.find(needle, pos)
+        if at < 0:
+            break
+        # Only scan a small window around the marker. Running the regex over the
+        # whole 100+ MB executable costs over a second.
+        start = max(0, at - 32)
+        end = min(len(data), at + len(needle) + 4)
+        for match in _VERSION_RE.finditer(data, start, end):
+            if match.start() <= at < match.end():
+                span = match.span()
+                if span not in spans:
+                    spans.append(span)
+        pos = at + 1
+    if len(spans) == 1:
+        start, end = spans[0]
+        return data[start:end].decode("ascii")
+    return None
+
+
 class Install:
     """One game folder, plus the identity of the executable in it."""
 
@@ -195,28 +220,7 @@ class Install:
         cached = getattr(self, "_version", False)
         if cached is not False:
             return cached
-        data = self._pe.data
-        needle = b"+release."
-        spans: list[tuple[int, int]] = []
-        pos = 0
-        while True:
-            at = data.find(needle, pos)
-            if at < 0:
-                break
-            # Only scan a small window around the marker. Running the regex
-            # over the whole 100+ MB executable costs over a second.
-            start = max(0, at - 32)
-            end = min(len(data), at + len(needle) + 4)
-            for match in _VERSION_RE.finditer(data, start, end):
-                if match.start() <= at < match.end():
-                    span = match.span()
-                    if span not in spans:
-                        spans.append(span)
-            pos = at + 1
-        found = None
-        if len(spans) == 1:
-            start, end = spans[0]
-            found = data[start:end].decode("ascii")
+        found = image_version(self._pe.data)
         self._version = found
         return found
 
