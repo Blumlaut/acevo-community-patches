@@ -57,7 +57,7 @@ from .model import FilterProxy, PatchTableModel
 FILTERS = [
     ("All patches", None),
     ("Ready to apply", {scanner.KIND_APPLICABLE}),
-    ("Applied", {scanner.KIND_APPLIED, scanner.KIND_UPDATE, scanner.KIND_DRIFTED}),
+    ("Applied", {scanner.KIND_APPLIED, scanner.KIND_UPDATE}),
     ("Update available", {scanner.KIND_UPDATE}),
     ("Deprecated", {scanner.KIND_DEPRECATED}),
     (
@@ -67,7 +67,6 @@ FILTERS = [
             scanner.KIND_UNRESOLVED,
             scanner.KIND_PARTIAL,
             scanner.KIND_INVALID,
-            scanner.KIND_DRIFTED,
             scanner.KIND_DEPRECATED,
         },
     ),
@@ -533,6 +532,14 @@ class MainWindow(QMainWindow):
         self._update_actions()
         if result.errors:
             self.statusBar().showMessage("; ".join(result.errors), 12000)
+        elif result.dropped:
+            ids = set(result.dropped)
+            names = sorted({row.name for row in result.rows if row.id in ids})
+            self.statusBar().showMessage(
+                "old record cleared for " + ", ".join(names or sorted(ids))
+                + " (game files changed)",
+                12000,
+            )
         elif self._pending_notice:
             self.statusBar().showMessage(self._pending_notice, 12000)
         self._pending_notice = ""
@@ -555,7 +562,6 @@ class MainWindow(QMainWindow):
             (scanner.KIND_UPDATE, "update available"),
             (scanner.KIND_APPLIED, "applied"),
             (scanner.KIND_EXTERNAL, "patched outside this tool"),
-            (scanner.KIND_DRIFTED, "changed since applied"),
             (scanner.KIND_DEPRECATED, "deprecated"),
             (scanner.KIND_UNRESOLVED, "not for this build"),
             (scanner.KIND_INCOMPATIBLE, "for another game version"),
@@ -567,7 +573,7 @@ class MainWindow(QMainWindow):
         total = len(self.result.rows)
         text = f"{total} patch{'es' if total != 1 else ''}"
         if parts:
-            text += " — " + ", ".join(parts)
+            text += ": " + ", ".join(parts)
         if self.result.build:
             text += f"  ·  game {self.result.build}"
         self.summary.setText(text)
@@ -737,7 +743,7 @@ class MainWindow(QMainWindow):
             return
         if len(rows) > 1:
             items = "".join(
-                f"<li><b>{html.escape(row.name)}</b> — {html.escape(row.label)}</li>"
+                f"<li><b>{html.escape(row.name)}</b>: {html.escape(row.label)}</li>"
                 for row in rows
             )
             self.details.setHtml(f"<p>{len(rows)} patches selected</p><ul>{items}</ul>")
@@ -756,7 +762,7 @@ class MainWindow(QMainWindow):
             f"{html.escape(recipe.id)} · v{html.escape(recipe.version)}"
             f"{(' · ' + html.escape(', '.join(recipe.authors))) if recipe.authors else ''}</p>",
             f"<p style='margin:0 0 10px 0'><b>{html.escape(row.label)}</b>"
-            f"{(' — ' + html.escape(row.detail)) if row.detail else ''}</p>",
+            f"{(': ' + html.escape(row.detail)) if row.detail else ''}</p>",
         ]
         if recipe.description:
             parts.append(
@@ -808,7 +814,7 @@ class MainWindow(QMainWindow):
             if change.get("file"):
                 location += "  →  " + change["file"]
             parts.append(
-                f"<li>{html.escape(location)} — {html.escape(change.get('summary', ''))}</li>"
+                f"<li>{html.escape(location)}: {html.escape(change.get('summary', ''))}</li>"
             )
         parts.append("</ul>")
         self.details.setHtml("".join(parts))
@@ -1145,7 +1151,7 @@ class MainWindow(QMainWindow):
             summary = self._parameter_summary(recipe)
             notes.append(
                 f"{recipe.name}: update to v{recipe.version}"
-                + (f" — {summary}" if summary else "")
+                + (f" ({summary})" if summary else "")
             )
             update_recipes.append(recipe)
 

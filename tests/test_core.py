@@ -45,6 +45,7 @@ def make_recipe(
     builds: list[str] | None = None,
     compatibility=None,
     target_file: str = "AssettoCorsaEVO.exe",
+    version: str = "1.0.0",
 ) -> pathlib.Path:
     change: dict = {
         "kind": "bytes",
@@ -65,7 +66,7 @@ def make_recipe(
         "schema": 1,
         "id": rid,
         "name": rid,
-        "version": "1.0.0",
+        "version": version,
         "game": _game_section(builds, compatibility),
         "changes": [change],
     }
@@ -534,7 +535,7 @@ class UpdateTests(Base):
         self.assertEqual(self.exe.read_bytes(), patched)
         self.assertEqual(self.store.load()["patches"]["param-patch"]["version"], "1.0.0")
 
-    def test_update_refuses_when_applied_bytes_changed(self):
+    def test_update_drops_stale_record_when_applied_bytes_changed(self):
         recipe = self.make_param_recipe()
         self.apply(recipe)
         data = bytearray(self.exe.read_bytes())
@@ -544,11 +545,11 @@ class UpdateTests(Base):
 
         newer = self.make_param_recipe(version="1.1.0", reset_exe=False).with_values({"value": 2.25})
         result = engine.update_patch(self.store, newer, self.install)
-        self.assertEqual(result["status"], "refused")
-        self.assertIn("changed by something else", result["detail"])
-        # Nothing was rewritten and the old state is still recorded.
+        self.assertEqual(result["status"], "skipped")
+        self.assertIn("old record cleared", result["detail"])
+        # Nothing was rewritten; the record of the vanished patch was forgotten.
         self.assertEqual(self.exe.read_bytes(), drifted)
-        self.assertEqual(self.store.load()["patches"]["param-patch"]["version"], "1.0.0")
+        self.assertNotIn("param-patch", self.store.load()["patches"])
 
     def test_update_refuses_when_new_recipe_does_not_match_original(self):
         recipe = self.make_param_recipe()
@@ -678,22 +679,60 @@ class ApplyTests(Base):
         result = engine.revert_patch(self.store, "nope")
         self.assertEqual(result["status"], "skipped")
 
-    def test_scanner_reports_external_executable_changes(self):
+    def test_scanner_drops_stale_record_after_external_change(self):
         from acpatches.gui import scanner
 
         recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS)
         original = self.exe.read_bytes()
         self.assertEqual(self.apply(recipe)[0]["status"], "applied")
 
-        # Another tool restored the executable behind our back.
+        # Another tool (or a Steam update) restored the executable behind our
+        # back. The record is stale: the patch is no longer in the file, so it
+        # can simply be applied again rather than being stuck.
         self.exe.write_bytes(original)
         result = scanner.scan(self.lib, self.install, self.store)
-        self.assertEqual(result.rows[0].kind, scanner.KIND_DRIFTED)
+        self.assertIn(recipe.id, result.dropped)
+        self.assertEqual(result.rows[0].kind, scanner.KIND_APPLICABLE)
+        self.assertNotIn(recipe.id, self.store.load()["patches"])
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
 
         # Or the executable disappeared entirely.
         self.exe.unlink()
         result = scanner.scan(self.lib, self.install, self.store)
+        self.assertNotIn(recipe.id, self.store.load()["patches"])
         self.assertEqual(result.rows[0].kind, scanner.KIND_UNRESOLVED)
+
+    def test_scanner_drops_record_when_game_update_needs_updated_recipe(self):
+        from acpatches.gui import scanner
+
+        old = self.recipe(
+            anchors=[ANCHOR], guards=GUARDS, compatibility=["version:9.9.9+release.1"]
+        )
+        original = self.exe.read_bytes()
+        self.assertEqual(self.apply(old)[0]["status"], "applied")
+
+        # Game update: same build bytes here for the test, new version identity.
+        self.exe.write_bytes(original)
+        self.install.identifiers = lambda: {"version:9.9.9+release.2"}
+        self.install.label = lambda: "9.9.9+release.2"
+
+        # Before the recipe is updated it resolves as another game version,
+        # not as a stuck applied patch.
+        blocked = scanner.scan(self.lib, self.install, self.store)
+        self.assertIn("test-patch", blocked.dropped)
+        self.assertEqual(blocked.rows[0].kind, scanner.KIND_INCOMPATIBLE)
+        self.assertIn("old record cleared", blocked.rows[0].detail)
+
+        # A recipe updated for the new game version applies fresh.
+        updated = self.recipe(
+            anchors=[ANCHOR],
+            guards=GUARDS,
+            compatibility=["version:9.9.9+release.2"],
+            version="1.1.0",
+        )
+        result = scanner.scan(self.lib, self.install, self.store)
+        self.assertEqual(result.rows[0].kind, scanner.KIND_APPLICABLE)
+        self.assertEqual(self.apply(updated)[0]["status"], "applied")
 
     def test_dry_run_writes_nothing(self):
         original = self.exe.read_bytes()

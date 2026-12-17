@@ -83,6 +83,11 @@ unpacking of the content archive needed. See
 
 - **The patch says "Different game version"** — the game updated. Wait for the patch to
   be updated, or use the version of the game it was made for.
+- **The game updated while patches were applied** — Steam replaced the patched files, so
+  those patches are no longer installed. The app drops the stale record and lists them as
+  "Ready to apply" (or "Different game version" until the patch is updated for the new
+  build). Nothing is reverted for you; use Steam's **Verify integrity of game files** if
+  you want to be sure the folder is clean.
 - **Something looks broken in game** — press **Revert checked**. If the app can't undo
   the change because another tool modified the file, it will say so instead of guessing.
 - **Still broken?** In Steam: right-click Assetto Corsa EVO → **Properties** →

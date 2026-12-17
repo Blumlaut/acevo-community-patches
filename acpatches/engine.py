@@ -1081,9 +1081,15 @@ def update_patch(
             "status": "refused",
             "detail": "deprecated: revert it to remove it instead of updating",
         }
-    state = store.load()
+    state, dropped = reconcile_state(store)
     entry = state["patches"].get(recipe.id)
     if not entry:
+        if recipe.id in dropped:
+            return {
+                "id": recipe.id,
+                "status": "skipped",
+                "detail": "old record cleared (the game files changed since it was applied)",
+            }
         return {"id": recipe.id, "status": "skipped", "detail": "not applied by this tool"}
     if install is None:
         install = Install(store.game_dir)
@@ -1738,3 +1744,56 @@ def _status_from_entry(
         "status": "drifted",
         "detail": "patched files changed since apply (Steam update or other tool) - revert is unsafe",
     }
+
+
+def reconcile_state(
+    store: Store, state: dict | None = None, cache: dict | None = None
+) -> tuple[dict, dict[str, str]]:
+    """Drop recorded patches whose applied bytes are no longer in the game files.
+
+    A Steam update, a manual replace or another tool can remove a patch behind
+    our back. Keeping the record would leave the patch stuck: its bytes are
+    gone, so reverting would write stale pre-patch bytes over new game files,
+    and planning refuses because the recorded state no longer matches disk.
+
+    When the patched bytes are gone there is nothing to revert, so the record
+    and its backups are stale bookkeeping and get dropped; the patch is then
+    planned fresh against the files on disk (ready to apply, already patched by
+    something else, or for another game version until its recipe is updated).
+    Game files are never written here.
+
+    Returns the state and a mapping of dropped patch id -> previous status.
+    """
+    if state is None:
+        state = store.load()
+    patches = state.get("patches", {})
+    if not patches or not pathlib.Path(store.game_dir).is_dir():
+        return state, {}
+    dropped: dict[str, str] = {}
+    for patch_id in sorted(patches):
+        entry = patches[patch_id]
+        status = _status_from_entry(store, patch_id, entry, cache)
+        if status["status"] == "applied":
+            continue
+        if status["status"] == "files missing" and not _entry_deleted(store, entry):
+            # The files are still there but unreadable (locked, corrupt).
+            # Keep the record: it may be transient, and revert already
+            # refuses safely rather than writing anything.
+            continue
+        dropped[patch_id] = status["status"]
+        patches.pop(patch_id)
+        store.drop_backups(patch_id)
+    if dropped:
+        store.save(state)
+    return state, dropped
+
+
+def _entry_deleted(store: Store, entry: dict) -> bool:
+    """Whether any recorded target file is gone from the game folder."""
+    for file_entry in entry.get("files", []):
+        path = pathlib.Path(file_entry.get("path", ""))
+        if not path.is_absolute():
+            path = pathlib.Path(store.game_dir) / path
+        if not path.is_file():
+            return True
+    return False

@@ -120,7 +120,7 @@ def _emit(args, payload) -> None:
 def cmd_list(args, install: Install | None) -> int:
     available = load_all(args.patch_dir)
     store = Store(install.directory) if install else None
-    state = store.load() if store else {"patches": {}}
+    state = engine.reconcile_state(store)[0] if store else {"patches": {}}
     rows = []
     for recipe in available:
         entry = state["patches"].get(recipe.id)
@@ -195,7 +195,8 @@ def cmd_plan(args, install: Install | None) -> int:
     selection = load_selection(args.targets, args.patch_dir)
     selection = apply_overrides(selection, args.set)
     store = Store(install.directory)
-    plans = engine.plan_set(selection, install, store.load())
+    state, _ = engine.reconcile_state(store)
+    plans = engine.plan_set(selection, install, state)
 
     rows = []
     exit_code = 0
@@ -224,7 +225,8 @@ def cmd_apply(args, install: Install | None) -> int:
     selection = load_selection(args.targets, args.patch_dir)
     selection = apply_overrides(selection, args.set)
     store = Store(install.directory)
-    plans = engine.plan_set(selection, install, store.load())
+    state, _ = engine.reconcile_state(store)
+    plans = engine.plan_set(selection, install, state)
     results = engine.apply_plans(plans, store, dry_run=args.dry_run)
     rows = [[r["id"], r["status"], r["detail"]] for r in results]
     _emit(args, _table(rows, ["patch", "result", "detail"]) if not args.json else results)

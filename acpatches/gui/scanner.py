@@ -22,7 +22,6 @@ KIND_UPDATE = "update"
 KIND_APPLICABLE = "applicable"
 KIND_EXTERNAL = "external"
 KIND_PARTIAL = "partial"
-KIND_DRIFTED = "drifted"
 KIND_DEPRECATED = "deprecated"
 KIND_BLOCKED = "blocked"
 KIND_INCOMPATIBLE = "incompatible"
@@ -36,11 +35,10 @@ LABELS = {
     KIND_APPLICABLE: "Ready to apply",
     KIND_EXTERNAL: "Patched outside this tool",
     KIND_PARTIAL: "Partly patched outside this tool",
-    KIND_DRIFTED: "Changed since applied",
     KIND_DEPRECATED: "Deprecated",
     KIND_BLOCKED: "Needs another patch",
     KIND_INCOMPATIBLE: "Different game version",
-    KIND_UNRESOLVED: "Does not match this build",
+    KIND_UNRESOLVED: "Does not fit this game",
     KIND_UNAVAILABLE: "No game folder",
     KIND_INVALID: "Invalid recipe",
 }
@@ -121,6 +119,7 @@ class ScanResult:
     build: str = ""
     elevated: bool = False
     game_running: bool = False
+    dropped: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     scanned_at: str = ""
 
@@ -246,21 +245,17 @@ def scan(
         cache[install.path_of(install.exe_name)] = (image.data, image)
     except Exception:
         pass
+    # A game update or another tool can remove a patch from the files. Those
+    # records are stale: drop them and plan the patch fresh instead of leaving
+    # it stuck as unrevertable.
+    state, dropped = engine.reconcile_state(store, state, cache)
+    result.dropped = dropped
     for recipe in recipes:
         entry = state.get("patches", {}).get(recipe.id)
         if recipe.deprecated:
             if entry:
-                status = engine._status_from_entry(store, recipe.id, entry, cache)
-                status_name = status["status"]
-                applied = status_name == "applied"
                 plan = engine.plan_recipe(recipe, install, entry, cache)
-                detail = "deprecated — "
-                if applied:
-                    detail += "tick it and click Revert checked to remove it"
-                elif status_name == "drifted":
-                    detail += "changed since applied; revert is unsafe"
-                else:
-                    detail += "; ".join(status.get("detail", "").split("; "))
+                detail = "Tick it and click Revert checked to remove it."
                 result.rows.append(
                     PatchRow(
                         recipe,
@@ -270,7 +265,7 @@ def scan(
                         describe_plan(plan, recipe),
                         values=_row_values(recipe, entry),
                         applied_version=str(entry.get("version") or ""),
-                        applied=applied,
+                        applied=True,
                     )
                 )
                 continue
@@ -279,7 +274,7 @@ def scan(
                 PatchRow(
                     recipe,
                     KIND_DEPRECATED,
-                    "deprecated — this patch can no longer be applied",
+                    "This patch can no longer be applied.",
                     plan,
                     describe_plan(plan, recipe),
                     values=dict(recipe.values),
@@ -288,11 +283,7 @@ def scan(
             continue
         if entry:
             status = engine._status_from_entry(store, recipe.id, entry, cache)
-            kind = {
-                "applied": KIND_APPLIED,
-                "drifted": KIND_DRIFTED,
-                "files missing": KIND_UNRESOLVED,
-            }.get(status["status"], KIND_UNRESOLVED)
+            kind = KIND_APPLIED if status["status"] == "applied" else KIND_UNRESOLVED
             applied_version = str(entry.get("version") or "")
             if kind == KIND_APPLIED and applied_version and applied_version != recipe.version:
                 kind = KIND_UPDATE
@@ -302,7 +293,7 @@ def scan(
             detail = status.get("detail", "")
             if kind == KIND_UPDATE:
                 detail = (
-                    (detail + " — ") if detail else ""
+                    (detail + ", ") if detail else ""
                 ) + f"newer version v{recipe.version} available"
             result.rows.append(
                 PatchRow(
@@ -330,11 +321,15 @@ def scan(
             requires = [e for e in plan.errors if e.startswith("requires patch")]
             wrong_version = [e for e in plan.errors if e.startswith("made for game version")]
             if wrong_version:
-                kind, detail = KIND_INCOMPATIBLE, wrong_version[0]
+                kind = KIND_INCOMPATIBLE
+                detail = f"made for {_version_names(recipe)}, this is {install.label()}"
             elif requires:
-                kind, detail = KIND_BLOCKED, "; ".join(requires)
+                ids = [e.split("'")[1] for e in requires if "'" in e]
+                kind = KIND_BLOCKED
+                detail = "needs " + ", ".join(ids) + " first" if ids else "; ".join(requires)
             else:
-                kind, detail = KIND_UNRESOLVED, "; ".join(plan.errors)
+                kind = KIND_UNRESOLVED
+                detail = "; ".join(_plain_error(error) for error in plan.errors)
         else:
             states = {hit.state for hit in plan.hits}
             if states == {engine.PATCHED}:
@@ -343,6 +338,9 @@ def scan(
                 kind, detail = KIND_PARTIAL, "some sites are already patched"
             else:
                 kind, detail = KIND_APPLICABLE, "; ".join(plan.warnings)
+        if recipe.id in dropped:
+            note = "old record cleared"
+            detail = f"{note}: {detail}" if detail else note
         result.rows.append(
             PatchRow(
                 recipe,
@@ -356,6 +354,23 @@ def scan(
 
     result.rows.sort(key=lambda row: (row.kind != KIND_APPLICABLE, row.name.casefold()))
     return result
+
+
+def _version_names(recipe: Recipe) -> str:
+    """Readable game versions a recipe was made for."""
+    from ..cli import pretty_identifier
+
+    items = list(recipe.game.compatibility)
+    versions = [item[len("version:"):] for item in items if item.startswith("version:")]
+    return ", ".join(versions or [pretty_identifier(item) for item in items])
+
+
+def _plain_error(error: str) -> str:
+    """Swap engine jargon for wording that makes sense in the patch list."""
+    if "no match for the anchor pattern" in error:
+        target = error.split(":", 1)[0]
+        return f"{target}: does not fit this version of the game"
+    return error
 
 
 def resolve_install(game_dir: str | None) -> Install | None:

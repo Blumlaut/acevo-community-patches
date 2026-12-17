@@ -390,8 +390,13 @@ where the newest recipe file wins by review, not by search order.
 
 One state folder per game folder (keyed by its path), so a second install never shares a
 backup. `status` compares the recorded state against the files on disk and reports
-`drifted` when something else changed them — that is the signal to re-apply rather than
-revert.
+`drifted` when something else changed them. Planning, apply, update and the GUI scan
+reconcile the record first: when the patched bytes are no longer present (a Steam update,
+a manual verify, another tool) the stale record and its backups are dropped instead of
+leaving the patch stuck. The patch is then planned fresh against the files on disk, so it
+shows as ready to apply (or different game version until its recipe is updated), and the
+files are never written during reconciliation. If a recorded file is still on disk but
+unreadable (locked or corrupt), the record is kept and revert refuses safely.
 
 ## Troubleshooting
 
