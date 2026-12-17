@@ -1,8 +1,8 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "prefer-loose-overrides",
   "name": "Core: Loose file support",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "authors": [
     "Blumlaut"
   ],
@@ -22,28 +22,66 @@
       "steam:27449094"
     ]
   },
-  "changes": [
+  "variants": [
     {
-      "kind": "bytes",
-      "file": "AssettoCorsaEVO.exe",
-      "region": ".text",
-      "anchors": [
-        "C5 F9 EF C0 33 C0 C5 F8 11 44 24 58 48 89 44 24 68 4D 8B 97 48 07 00 00 4D 8B 87 40 07 00 00 49 8B CA 49 2B C8 48 C1 F9 05"
+      "compatibility": [
+        "version:0.10.1+release.112",
+        "steam:27315482"
       ],
-      "write_at": 17,
-      "expect": "4D 8B 97 48 07 00 00",
-      "patch": "E9 19 01 00 00 90 90"
+      "changes": [
+        {
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "C5 F9 EF C0 33 C0 C5 F8 11 44 24 58 48 89 44 24 68 4D 8B 97 48 07 00 00 4D 8B 87 40 07 00 00 49 8B CA 49 2B C8 48 C1 F9 05"
+          ],
+          "write_at": 17,
+          "expect": "4D 8B 97 48 07 00 00",
+          "patch": "E9 19 01 00 00 90 90"
+        },
+        {
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "EB AB CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 8B 01 C3"
+          ],
+          "write_at": 2,
+          "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+          "patch": "49 8B 9F 10 07 00 00 4D 8B B7 18 07 00 00 4C 39 F3 74 31 49 89 E8 48 8B D3 48 8D 4C 24 50 E8 85 C3 6E FD 48 8D 4C 24 50 E8 92 D2 66 FD 84 C0 75 26 48 8D 4C 24 50 E8 41 30 65 FD 48 83 C3 20 4C 39 F3 75 CF 4D 8B 97 48 07 00 00 4D 8B 87 40 07 00 00 E9 99 FE FF FF E9 74 FF FF FF"
+        }
+      ]
     },
     {
-      "kind": "bytes",
-      "file": "AssettoCorsaEVO.exe",
-      "region": ".text",
-      "anchors": [
-        "EB AB CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 8B 01 C3"
+      "compatibility": [
+        "version:0.10.2+release.122",
+        "steam:27449094"
       ],
-      "write_at": 2,
-      "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
-      "patch": "49 8B 9F 10 07 00 00 4D 8B B7 18 07 00 00 4C 39 F3 74 31 49 89 E8 48 8B D3 48 8D 4C 24 50 E8 85 C3 6E FD 48 8D 4C 24 50 E8 92 D2 66 FD 84 C0 75 26 48 8D 4C 24 50 E8 41 30 65 FD 48 83 C3 20 4C 39 F3 75 CF 4D 8B 97 48 07 00 00 4D 8B 87 40 07 00 00 E9 99 FE FF FF E9 74 FF FF FF"
+      "changes": [
+        {
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "C5 F9 EF C0 33 C0 C5 F8 11 44 24 58 48 89 44 24 68 4D 8B 97 48 07 00 00 4D 8B 87 40 07 00 00 49 8B CA 49 2B C8 48 C1 F9 05"
+          ],
+          "write_at": 17,
+          "expect": "4D 8B 97 48 07 00 00",
+          "patch": "E9 19 01 00 00 90 90"
+        },
+        {
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "EB AB CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC 48 8B 01 C3"
+          ],
+          "write_at": 2,
+          "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+          "patch": "49 8B 9F 10 07 00 00 4D 8B B7 18 07 00 00 4C 39 F3 74 31 49 89 E8 48 8B D3 48 8D 4C 24 50 E8 23 FF 6C FD 48 8D 4C 24 50 E8 1E 07 65 FD 84 C0 75 26 48 8D 4C 24 50 E8 9C 63 63 FD 48 83 C3 20 4C 39 F3 75 CF 4D 8B 97 48 07 00 00 4D 8B 87 40 07 00 00 E9 99 FE FF FF E9 74 FF FF FF"
+        }
+      ]
     }
   ]
 }
