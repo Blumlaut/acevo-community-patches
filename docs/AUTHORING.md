@@ -199,6 +199,29 @@ shown as *Different game version* and refused.
   stable, and you accept that it may need re-testing after an update.
 - Keep `tested_with` up to date: it is what you tell users you verified.
 
+If the same patch needs different anchors or patch bytes on another game build, use a
+schema `2` recipe with `variants` instead of listing both builds in one `changes` list:
+
+```json
+"schema": 2,
+"variants": [
+  {
+    "compatibility": ["version:0.10.1+release.112", "steam:27315482"],
+    "changes": [ ... ]
+  },
+  {
+    "compatibility": ["version:0.10.2+release.122", "steam:27449094"],
+    "changes": [ ... ]
+  }
+]
+```
+
+Each variant is a complete change set for its builds; the app picks the one matching the
+installed game. Omit `game.compatibility` to have it derived as the union of the variants.
+See [RECIPES.md](RECIPES.md#variants) for the details and validation rules. If the same
+changes work on every supported build, keep one `changes` list and list all builds in
+`game.compatibility`.
+
 ## Bundling files and depending on another patch
 
 A patch can contain more than one change. `changes[]` is a bundle: every change is

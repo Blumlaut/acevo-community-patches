@@ -1,8 +1,8 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "walk-left-click-zoom",
   "name": "Walk mode: field of view and zoom",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "authors": [
     "Blumlaut"
   ],
@@ -35,55 +35,117 @@
     "exe": "AssettoCorsaEVO.exe",
     "compatibility": [
       "version:0.10.1+release.112",
-      "steam:27315482"
+      "steam:27315482",
+      "version:0.10.2+release.122",
+      "steam:27449094"
     ],
     "tested_with": [
       "version:0.10.1+release.112",
-      "steam:27315482"
+      "steam:27315482",
+      "version:0.10.2+release.122",
+      "steam:27449094"
     ]
   },
-  "changes": [
+  "variants": [
     {
-      "kind": "bytes",
-      "file": "AssettoCorsaEVO.exe",
-      "region": ".text",
-      "anchors": [
-        "89 47 60 8B 42 38 41 89 47 64 8B 42 3C 41 89 47 68 C5 FA 10 05 93 F6 95 04 C4 C1 7A 11 47 28 48 8B 8D F0 00 00 00 48 33 CC E8"
+      "compatibility": [
+        "version:0.10.1+release.112",
+        "steam:27315482"
       ],
-      "write_at": 17,
-      "expect": "C5 FA 10 05 93 F6 95 04 C4 C1 7A 11 47 28",
-      "patch": "E9 52 00 00 00 90 90 90 90 90 90 90 90 90",
-      "guards": [
-        "48 8B 8D F0 00 00 00 48 33 CC"
-      ],
-      "guard_window": 64
+      "changes": [
+        {
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "89 47 60 8B 42 38 41 89 47 64 8B 42 3C 41 89 47 68 C5 FA 10 05 93 F6 95 04 C4 C1 7A 11 47 28 48 8B 8D F0 00 00 00 48 33 CC E8"
+          ],
+          "write_at": 17,
+          "expect": "C5 FA 10 05 93 F6 95 04 C4 C1 7A 11 47 28",
+          "patch": "E9 52 00 00 00 90 90 90 90 90 90 90 90 90",
+          "guards": [
+            "48 8B 8D F0 00 00 00 48 33 CC"
+          ],
+          "guard_window": 64
+        },
+        {
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "7B D0 C4 41 78 28 43 C0 C4 41 78 28 4B B0 C4 41 78 28 53 A0 C4 41 78 28 5B 90 C4 41 78 28 63 80 49 8B E3 41 5F 5F 5D C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+          ],
+          "write_at": 40,
+          "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+          "patch": [
+            "48 83 EC 70 B9 01 00 00 00 FF 15 39 89 99 05 66 85 C0 0F 89 D8 00 00 00 48 8D 0D E3 00 00 00 FF 15 43 7B 99 05 48 85 C0 0F 84 C2 00 00 00 48 89 C1 48 8D 15 D5 00 00 00 FF 15 9A 79 99 05 48 85 C0 0F 84 A9 00 00 00 FF D0 48 85 C0 0F 84 9E 00 00 00 48 89 44 24 28 48 8B 4C 24 28 48 8D 54 24 20 FF 15 89 88 99 05 FF 15 83 7B 99 05 3B 44 24 20 0F 85 79 00 00 00 48 8B 4C 24 28 48 8D 54 24 38 FF 15 A1 89 99 05 85 C0 0F 84 61 00 00 00 48 8D 4C 24 30 FF 15 16 89 99 05 85 C0 0F 84 4E 00 00 00 48 8B 4C 24 28 48 8D 54 24 30 FF 15 9E 89 99 05 85 C0 0F 84 36 00 00 00 8B 44 24 30 85 C0 0F 88 2A 00 00 00 3B 44 24 40 0F 83 20 00 00 00 8B 44 24 34 85 C0 0F 88 14 00 00 00 3B 44 24 44 0F 83 0A 00 00 00 B8",
+            {
+              "param": "zoomed_fov",
+              "as": "float32le"
+            },
+            "E9 05 00 00 00 B8",
+            {
+              "param": "walk_fov",
+              "as": "float32le"
+            },
+            "48 83 C4 70 41 89 47 28 E9 B5 FE FF FF 75 73 65 72 33 32 2E 64 6C 6C 00 47 65 74 46 6F 72 65 67 72 6F 75 6E 64 57 69 6E 64 6F 77 00"
+          ],
+          "guards": [
+            "CC CC CC CC CC CC CC CC"
+          ],
+          "guard_window": 64
+        }
+      ]
     },
     {
-      "kind": "bytes",
-      "file": "AssettoCorsaEVO.exe",
-      "region": ".text",
-      "anchors": [
-        "7B D0 C4 41 78 28 43 C0 C4 41 78 28 4B B0 C4 41 78 28 53 A0 C4 41 78 28 5B 90 C4 41 78 28 63 80 49 8B E3 41 5F 5F 5D C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+      "compatibility": [
+        "version:0.10.2+release.122",
+        "steam:27449094"
       ],
-      "write_at": 40,
-      "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
-      "patch": [
-        "48 83 EC 70 B9 01 00 00 00 FF 15 39 89 99 05 66 85 C0 0F 89 D8 00 00 00 48 8D 0D E3 00 00 00 FF 15 43 7B 99 05 48 85 C0 0F 84 C2 00 00 00 48 89 C1 48 8D 15 D5 00 00 00 FF 15 9A 79 99 05 48 85 C0 0F 84 A9 00 00 00 FF D0 48 85 C0 0F 84 9E 00 00 00 48 89 44 24 28 48 8B 4C 24 28 48 8D 54 24 20 FF 15 89 88 99 05 FF 15 83 7B 99 05 3B 44 24 20 0F 85 79 00 00 00 48 8B 4C 24 28 48 8D 54 24 38 FF 15 A1 89 99 05 85 C0 0F 84 61 00 00 00 48 8D 4C 24 30 FF 15 16 89 99 05 85 C0 0F 84 4E 00 00 00 48 8B 4C 24 28 48 8D 54 24 30 FF 15 9E 89 99 05 85 C0 0F 84 36 00 00 00 8B 44 24 30 85 C0 0F 88 2A 00 00 00 3B 44 24 40 0F 83 20 00 00 00 8B 44 24 34 85 C0 0F 88 14 00 00 00 3B 44 24 44 0F 83 0A 00 00 00 B8",
+      "changes": [
         {
-          "param": "zoomed_fov",
-          "as": "float32le"
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "89 47 60 8B 42 38 41 89 47 64 8B 42 3C 41 89 47 68 C5 FA 10 05 ?? ?? ?? ?? C4 C1 7A 11 47 28 48 8B 8D F0 00 00 00 48 33 CC E8"
+          ],
+          "write_at": 17,
+          "expect": "C5 FA 10 05 C3 6E 96 04 C4 C1 7A 11 47 28",
+          "patch": "E9 52 00 00 00 90 90 90 90 90 90 90 90 90",
+          "guards": [
+            "48 8B 8D F0 00 00 00 48 33 CC"
+          ],
+          "guard_window": 64
         },
-        "E9 05 00 00 00 B8",
         {
-          "param": "walk_fov",
-          "as": "float32le"
-        },
-        "48 83 C4 70 41 89 47 28 E9 B5 FE FF FF 75 73 65 72 33 32 2E 64 6C 6C 00 47 65 74 46 6F 72 65 67 72 6F 75 6E 64 57 69 6E 64 6F 77 00"
-      ],
-      "guards": [
-        "CC CC CC CC CC CC CC CC"
-      ],
-      "guard_window": 64
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "7B D0 C4 41 78 28 43 C0 C4 41 78 28 4B B0 C4 41 78 28 53 A0 C4 41 78 28 5B 90 C4 41 78 28 63 80 49 8B E3 41 5F 5F 5D C3 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+          ],
+          "write_at": 40,
+          "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+          "patch": [
+            "48 83 EC 70 B9 01 00 00 00 FF 15 79 40 9A 05 66 85 C0 0F 89 D8 00 00 00 48 8D 0D E3 00 00 00 FF 15 83 32 9A 05 48 85 C0 0F 84 C2 00 00 00 48 89 C1 48 8D 15 D5 00 00 00 FF 15 DA 30 9A 05 48 85 C0 0F 84 A9 00 00 00 FF D0 48 85 C0 0F 84 9E 00 00 00 48 89 44 24 28 48 8B 4C 24 28 48 8D 54 24 20 FF 15 C9 3F 9A 05 FF 15 C3 32 9A 05 3B 44 24 20 0F 85 79 00 00 00 48 8B 4C 24 28 48 8D 54 24 38 FF 15 E1 40 9A 05 85 C0 0F 84 61 00 00 00 48 8D 4C 24 30 FF 15 56 40 9A 05 85 C0 0F 84 4E 00 00 00 48 8B 4C 24 28 48 8D 54 24 30 FF 15 DE 40 9A 05 85 C0 0F 84 36 00 00 00 8B 44 24 30 85 C0 0F 88 2A 00 00 00 3B 44 24 40 0F 83 20 00 00 00 8B 44 24 34 85 C0 0F 88 14 00 00 00 3B 44 24 44 0F 83 0A 00 00 00 B8",
+            {
+              "param": "zoomed_fov",
+              "as": "float32le"
+            },
+            "E9 05 00 00 00 B8",
+            {
+              "param": "walk_fov",
+              "as": "float32le"
+            },
+            "48 83 C4 70 41 89 47 28 E9 B5 FE FF FF 75 73 65 72 33 32 2E 64 6C 6C 00 47 65 74 46 6F 72 65 67 72 6F 75 6E 64 57 69 6E 64 6F 77 00"
+          ],
+          "guards": [
+            "CC CC CC CC CC CC CC CC"
+          ],
+          "guard_window": 64
+        }
+      ]
     }
   ]
 }

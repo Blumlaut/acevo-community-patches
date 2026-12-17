@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "freeroam-admin-tools",
   "name": "Free roam map: admin tools",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "authors": [
     "Blumlaut"
   ],
@@ -14,11 +14,15 @@
     "exe": "AssettoCorsaEVO.exe",
     "compatibility": [
       "version:0.10.1+release.112",
-      "steam:27315482"
+      "steam:27315482",
+      "version:0.10.2+release.122",
+      "steam:27449094"
     ],
     "tested_with": [
       "version:0.10.1+release.112",
-      "steam:27315482"
+      "steam:27315482",
+      "version:0.10.2+release.122",
+      "steam:27449094"
     ]
   },
   "changes": [

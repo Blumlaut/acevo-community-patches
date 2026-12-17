@@ -128,7 +128,7 @@ class PatchTableModel(QAbstractTableModel):
             if column == STATUS_COLUMN:
                 return row.label
             if column == 3:
-                return str(len(row.recipe.changes)) if row.recipe else "-"
+                return str(len(row.recipe.all_changes)) if row.recipe else "-"
             if column == 4:
                 return row.version
             return None
@@ -146,7 +146,7 @@ class PatchTableModel(QAbstractTableModel):
             if column == STATUS_COLUMN:
                 return row.label.casefold()
             if column == 3:
-                return len(row.recipe.changes) if row.recipe else 0
+                return len(row.recipe.all_changes) if row.recipe else 0
             return str(self.data(index, Qt.DisplayRole) or "").casefold()
 
         if role == ROW_ROLE:
@@ -173,7 +173,7 @@ class PatchTableModel(QAbstractTableModel):
         if column == STATUS_COLUMN:
             return row.label.casefold()
         if column == 3:
-            return len(row.recipe.changes) if row.recipe else 0
+            return len(row.recipe.all_changes) if row.recipe else 0
         if column == 1:
             return row.name.casefold()
         if column == 4:

@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 
 from . import updates
 
-SCHEMA = 1
+SCHEMA = 2
+SUPPORTED_SCHEMAS = (1, 2)
 KINDS = ("bytes", "file", "payload", "loose")
 STATES = ("active", "deprecated")
 PREVIEW_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
@@ -156,6 +157,14 @@ class Game:
 
 
 @dataclass
+class Variant:
+    """One complete change set for a set of game builds."""
+
+    compatibility: list[str]
+    changes: list[Change] = field(default_factory=list)
+
+
+@dataclass
 class Recipe:
     id: str
     name: str
@@ -170,6 +179,7 @@ class Recipe:
     requires: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     changes: list[Change] = field(default_factory=list)
+    variants: list[Variant] = field(default_factory=list)
     parameters: list[Parameter] = field(default_factory=list)
     values: dict = field(default_factory=dict)
     schema: int = SCHEMA
@@ -186,6 +196,31 @@ class Recipe:
     def parameter_map(self) -> dict[str, Parameter]:
         return {p.id: p for p in self.parameters}
 
+    @property
+    def all_changes(self) -> list[Change]:
+        """Every change, across variants as well as single-build recipes."""
+        if not self.variants:
+            return self.changes
+        return [change for variant in self.variants for change in variant.changes]
+
+    def resolve_for(self, identifiers: set[str]) -> tuple["Recipe", str | None]:
+        """Pick the variant matching one game build, or explain why not."""
+        if not self.variants:
+            return self, None
+        matches = [
+            variant
+            for variant in self.variants
+            if set(variant.compatibility) & identifiers
+        ]
+        if len(matches) == 1:
+            clone = copy.copy(self)
+            clone.changes = list(matches[0].changes)
+            clone.variants = []
+            return clone, None
+        if not matches:
+            return self, "no variant matches this game version"
+        return self, "multiple variants match this game version"
+
     def with_values(self, overrides: dict | None = None) -> "Recipe":
         """Return a copy with parameter values resolved into every byte patch."""
         base = dict(self.values) or {p.id: p.default for p in self.parameters}
@@ -199,21 +234,30 @@ class Recipe:
         # starts from a recipe that has never been resolved.
         for parameter in self.parameters:
             merged.setdefault(parameter.id, parameter.default)
+
+        def resolve_changes(changes: list[Change]) -> list[Change]:
+            out: list[Change] = []
+            for change in changes:
+                new_change = copy.copy(change)
+                if new_change.segments is not None:
+                    resolved = new_change.resolve_segments(merged)
+                    if len(resolved) != len(new_change.expect):
+                        raise RecipeError(
+                            f"parameterized patch for {change.file!r} is "
+                            f"{len(resolved)} bytes, expect is {len(new_change.expect)}"
+                        )
+                    new_change.patch = resolved
+                out.append(new_change)
+            return out
+
         clone = copy.copy(self)
         clone.parameters = list(self.parameters)
         clone.values = merged
-        clone.changes = []
-        for change in self.changes:
-            new_change = copy.copy(change)
-            if new_change.segments is not None:
-                resolved = new_change.resolve_segments(merged)
-                if len(resolved) != len(new_change.expect):
-                    raise RecipeError(
-                        f"parameterized patch for {change.file!r} is "
-                        f"{len(resolved)} bytes, expect is {len(new_change.expect)}"
-                    )
-                new_change.patch = resolved
-            clone.changes.append(new_change)
+        clone.changes = resolve_changes(self.changes)
+        clone.variants = [
+            Variant(list(variant.compatibility), resolve_changes(variant.changes))
+            for variant in self.variants
+        ]
         return clone
 
 
@@ -405,8 +449,9 @@ def _change(
     index: int,
     directory: pathlib.Path,
     parameters: dict[str, Parameter],
+    where: str | None = None,
 ) -> Change:
-    where = f"changes[{index}]"
+    where = where or f"changes[{index}]"
     if not isinstance(raw, dict):
         raise RecipeError(f"{where}: expected an object")
     kind = raw.get("kind")
@@ -568,9 +613,11 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
     if not isinstance(raw, dict):
         raise RecipeError(f"{path}: recipe must be a JSON object")
 
-    if raw.get("schema") != SCHEMA:
+    schema = raw.get("schema")
+    if schema not in SUPPORTED_SCHEMAS:
         raise RecipeError(
-            f"{path}.schema: this build supports schema {SCHEMA}, got {raw.get('schema')!r}"
+            f"{path}.schema: this build supports schema "
+            f"{', '.join(str(item) for item in SUPPORTED_SCHEMAS)}, got {schema!r}"
         )
 
     rid = raw.get("id")
@@ -611,6 +658,7 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
 
     compatibility = game_raw.get("compatibility")
     legacy = game_raw.get("builds")
+    explicit_compatibility = compatibility is not None or legacy is not None
     if compatibility is None:
         compatibility = _str_list(legacy, f"{path}.game.builds") or "generic"
     game.compatibility = _compatibility(compatibility, f"{path}.game.compatibility")
@@ -625,12 +673,71 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
     parameters = _parameters(raw.get("parameters"), f"{path}.parameters")
     parameter_map = {p.id: p for p in parameters}
 
-    changes_raw = raw.get("changes")
-    if not isinstance(changes_raw, list) or not changes_raw:
-        raise RecipeError(f"{path}.changes: expected a non-empty list")
-    changes = [
-        _change(c, i, path.parent, parameter_map) for i, c in enumerate(changes_raw)
-    ]
+    variants: list[Variant] = []
+    changes: list[Change] = []
+    variants_raw = raw.get("variants")
+    if variants_raw is not None:
+        if schema != 2:
+            raise RecipeError(f"{path}.variants: requires schema 2")
+        if "changes" in raw:
+            raise RecipeError(f"{path}: use either changes or variants, not both")
+        if not isinstance(variants_raw, list) or not variants_raw:
+            raise RecipeError(f"{path}.variants: expected a non-empty list")
+        seen_compatibility: dict[str, str] = {}
+        derived_compatibility: list[str] = []
+        for vi, variant_raw in enumerate(variants_raw):
+            at = f"{path}.variants[{vi}]"
+            if not isinstance(variant_raw, dict):
+                raise RecipeError(f"{at}: expected an object")
+            variant_compat = _compatibility(
+                variant_raw.get("compatibility"), f"{at}.compatibility"
+            )
+            if variant_compat == "generic":
+                raise RecipeError(
+                    f"{at}.compatibility: variants need build identifiers, not 'generic'"
+                )
+            for identifier in variant_compat:
+                if identifier in seen_compatibility:
+                    raise RecipeError(
+                        f"{at}.compatibility: {identifier!r} is already used by "
+                        f"{seen_compatibility[identifier]}"
+                    )
+                seen_compatibility[identifier] = at
+                if identifier not in derived_compatibility:
+                    derived_compatibility.append(identifier)
+            variant_changes_raw = variant_raw.get("changes")
+            if not isinstance(variant_changes_raw, list) or not variant_changes_raw:
+                raise RecipeError(f"{at}.changes: expected a non-empty list")
+            variant_changes = [
+                _change(
+                    c,
+                    ci,
+                    path.parent,
+                    parameter_map,
+                    f"{at}.changes[{ci}]",
+                )
+                for ci, c in enumerate(variant_changes_raw)
+            ]
+            variants.append(Variant(variant_compat, variant_changes))
+        if explicit_compatibility:
+            if game.compatibility == "generic" or set(game.compatibility) != set(
+                derived_compatibility
+            ):
+                raise RecipeError(
+                    f"{path}.game.compatibility: must match the builds listed in "
+                    "variants"
+                )
+        else:
+            game.compatibility = derived_compatibility
+            game.builds = list(derived_compatibility)
+    else:
+        changes_raw = raw.get("changes")
+        if not isinstance(changes_raw, list) or not changes_raw:
+            raise RecipeError(f"{path}.changes: expected a non-empty list")
+        changes = [
+            _change(c, i, path.parent, parameter_map)
+            for i, c in enumerate(changes_raw)
+        ]
 
     recipe = Recipe(
         id=rid,
@@ -648,12 +755,14 @@ def load_recipe(path: str | pathlib.Path) -> Recipe:
         requires=_str_list(raw.get("requires"), f"{path}.requires"),
         conflicts=_str_list(raw.get("conflicts"), f"{path}.conflicts"),
         changes=changes,
+        variants=variants,
         parameters=parameters,
         min_app=min_app,
+        schema=schema,
     )
     used_parameters = {
         segment.param
-        for change in recipe.changes
+        for change in recipe.all_changes
         for segment in (change.segments or [])
         if isinstance(segment, ValueSlot)
     }

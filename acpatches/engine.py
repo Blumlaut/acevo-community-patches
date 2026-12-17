@@ -270,6 +270,26 @@ def _load_target(
     return value
 
 
+def _select_variant_recipe(recipe: Recipe, install: Install, plan: Plan) -> Recipe:
+    """Resolve a multi-build recipe to the variant for this install."""
+    if not recipe.variants:
+        return recipe
+    selected, reason = recipe.resolve_for(install.identifiers())
+    if reason is None:
+        plan.recipe = selected
+        return selected
+    if reason == "no variant matches this game version":
+        if not any(e.startswith("made for game version") for e in plan.errors):
+            plan.errors.append(
+                "made for game version "
+                f"{', '.join(recipe.game.compatibility)}; this is {install.label()} "
+                "(no variant for this build)"
+            )
+    else:
+        plan.errors.append(f"ambiguous recipe: {reason}")
+    return recipe
+
+
 def plan_recipe(
     recipe: Recipe,
     install: Install,
@@ -297,6 +317,8 @@ def plan_recipe(
                 "made for game version "
                 f"{', '.join(compatibility)}; this is {install.label()}"
             )
+
+    recipe = _select_variant_recipe(recipe, install, plan)
 
     if state_entry:
         _hits_from_state(plan, state_entry, cache)
@@ -939,6 +961,8 @@ def plan_update(
                 "made for game version "
                 f"{', '.join(compatibility)}; this is {install.label()}"
             )
+
+    recipe = _select_variant_recipe(recipe, install, plan)
 
     original_files, original_containers, original_missing, snapshot_errors = (
         _original_snapshots(store, state_entry, cache)

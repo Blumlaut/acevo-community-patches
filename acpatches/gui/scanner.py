@@ -55,6 +55,11 @@ class PatchRow:
     applied_version: str = ""
     applied: bool = False
 
+    def __post_init__(self) -> None:
+        plan_recipe = getattr(self.plan, "recipe", None)
+        if plan_recipe is not None and plan_recipe is not self.recipe:
+            self.recipe = plan_recipe
+
     @property
     def id(self) -> str:
         return self.recipe.id if self.recipe else "?"
@@ -78,7 +83,7 @@ class PatchRow:
         if not self.recipe:
             return "-"
         seen: list[str] = []
-        for change in self.recipe.changes:
+        for change in self.recipe.all_changes:
             target = change.container or change.target or change.file
             target = target.replace("\\", "/")
             if target not in seen:
@@ -149,7 +154,9 @@ def describe_plan(plan, recipe: Recipe) -> list[dict]:
     """What a patch would do, in the order the recipe declares it."""
     rows: list[dict] = []
     hits = {hit.index: hit for hit in getattr(plan, "hits", [])}
-    for index, change in enumerate(recipe.changes):
+    plan_changes = getattr(getattr(plan, "recipe", None), "changes", None)
+    changes = plan_changes if plan_changes else recipe.all_changes
+    for index, change in enumerate(changes):
         hit = hits.get(index)
         entry: dict = {
             "index": index,

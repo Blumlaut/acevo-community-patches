@@ -139,7 +139,7 @@ def cmd_list(args, install: Install | None) -> int:
             status = plan.describe_state() if plan.ok else "unresolved"
         else:
             status = "not applied"
-        targets = ", ".join(sorted({c.file for c in recipe.changes}))
+        targets = ", ".join(sorted({c.file for c in recipe.all_changes}))
         rows.append([recipe.id, recipe.version, status, targets])
     if args.json:
         print(
@@ -174,14 +174,29 @@ def cmd_validate(args, install: Install | None) -> int:
     failures = 0
     for recipe in targets:
         problems = []
-        for index, change in enumerate(recipe.changes):
-            if change.kind == "bytes" and not change.anchors:
-                problems.append(
-                    f"changes[{index}]: pinned to an offset; it will break on the next "
-                    "game update unless that is intentional"
-                )
+        groups = (
+            [
+                (f"variants[{index}]", variant.changes)
+                for index, variant in enumerate(recipe.variants)
+            ]
+            if recipe.variants
+            else [("", recipe.changes)]
+        )
+        for prefix, changes in groups:
+            for index, change in enumerate(changes):
+                if change.kind == "bytes" and not change.anchors:
+                    where = f"{prefix}.changes[{index}]" if prefix else f"changes[{index}]"
+                    problems.append(
+                        f"{where}: pinned to an offset; it will break on the next "
+                        "game update unless that is intentional"
+                    )
         label = "ok" if not problems else "warn"
-        print(f"{label:4}  {recipe.id} v{recipe.version}  ({len(recipe.changes)} change(s))")
+        suffix = (
+            f"{len(recipe.all_changes)} change(s) in {len(recipe.variants)} variants"
+            if recipe.variants
+            else f"{len(recipe.changes)} change(s)"
+        )
+        print(f"{label:4}  {recipe.id} v{recipe.version}  ({suffix})")
         for problem in problems:
             print(f"      {problem}")
         if problems:
@@ -406,6 +421,22 @@ def cmd_info(args, install: Install | None) -> int:
                         }
                         for c in recipe.changes
                     ],
+                    "variants": [
+                        {
+                            "compatibility": list(variant.compatibility),
+                            "changes": [
+                                {
+                                    "kind": c.kind,
+                                    "file": c.file or c.target,
+                                    "anchors": c.anchors,
+                                    "expect": c.expect.hex(),
+                                    "patch": c.patch.hex(),
+                                }
+                                for c in variant.changes
+                            ],
+                        }
+                        for variant in recipe.variants
+                    ],
                 },
                 indent=2,
             )
@@ -440,24 +471,36 @@ def cmd_info(args, install: Install | None) -> int:
             if parameter.help:
                 print(f"      {parameter.help}")
     print()
-    for index, change in enumerate(recipe.changes):
-        target = change.file if change.kind == "bytes" else change.target
-        print(f"changes[{index}] {change.kind}: {target}")
-        if change.kind == "bytes":
-            for anchor in change.anchors:
-                print(f"    anchor     {anchor}")
-            if change.offset is not None:
-                print(f"    offset     0x{change.offset:x}")
-            if change.rva is not None:
-                print(f"    rva        0x{change.rva:x}")
-            if change.write_at:
-                print(f"    write_at   {change.write_at}")
-            print(f"    expect     {change.expect.hex(' ')}")
-            print(f"    patch      {change.patch.hex(' ')}")
-            for guard in change.guards:
-                print(f"    guard      {guard.hex(' ')}")
-        else:
-            print(f"    replace    {change.replace}")
+    groups = (
+        [
+            (
+                f"variant[{index}] ({', '.join(pretty_identifier(item) for item in variant.compatibility)}): ",
+                variant.changes,
+            )
+            for index, variant in enumerate(recipe.variants)
+        ]
+        if recipe.variants
+        else [("", recipe.changes)]
+    )
+    for prefix, changes in groups:
+        for index, change in enumerate(changes):
+            target = change.file if change.kind == "bytes" else change.target
+            print(f"{prefix}changes[{index}] {change.kind}: {target}")
+            if change.kind == "bytes":
+                for anchor in change.anchors:
+                    print(f"    anchor     {anchor}")
+                if change.offset is not None:
+                    print(f"    offset     0x{change.offset:x}")
+                if change.rva is not None:
+                    print(f"    rva        0x{change.rva:x}")
+                if change.write_at:
+                    print(f"    write_at   {change.write_at}")
+                print(f"    expect     {change.expect.hex(' ')}")
+                print(f"    patch      {change.patch.hex(' ')}")
+                for guard in change.guards:
+                    print(f"    guard      {guard.hex(' ')}")
+            else:
+                print(f"    replace    {change.replace}")
     return 0
 
 

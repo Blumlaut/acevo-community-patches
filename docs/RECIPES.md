@@ -20,7 +20,7 @@ Nothing in a recipe is executed. The engine only reads it.
 
 | field | required | meaning |
 | --- | --- | --- |
-| `schema` | yes | must be `1` |
+| `schema` | yes | `1` or `2`; `2` adds `variants` for targeting multiple game builds |
 | `id` | yes | stable identifier, `[A-Za-z0-9._-]+`; never reuse for a different patch |
 | `name` | yes | human readable name |
 | `version` | yes | the patch's own version (not the game's) |
@@ -33,7 +33,7 @@ Nothing in a recipe is executed. The engine only reads it.
 | `conflicts` | no | patch ids that cannot be applied together |
 | `game` | no | target executable and supported builds |
 | `parameters` | no | bounded numeric options the user can change before applying |
-| `changes` | yes | non-empty list of changes |
+| `changes` | yes* | non-empty list of changes; required unless `variants` is used instead |
 
 ### `min_app`
 
@@ -119,6 +119,50 @@ Prefer `version:` or `steam:` when a patch depends on specific game code or cont
 `"generic"` when it only depends on something stable you have anchored properly. The
 Eifel patch uses both a version and a Steam build so a re-released build of the same
 version still works.
+
+### `variants`
+
+When a patch needs different anchors or different bytes for different game builds
+(for example the game's main branch and its experimental beta), use schema `2`
+and replace `changes` with `variants`:
+
+```json
+{
+  "schema": 2,
+  "id": "example-patch",
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "tested_with": ["version:0.10.1+release.112", "version:0.10.2+release.122"]
+  },
+  "variants": [
+    {
+      "compatibility": ["version:0.10.1+release.112", "steam:27315482"],
+      "changes": [ ... changes for that build ... ]
+    },
+    {
+      "compatibility": ["version:0.10.2+release.122", "steam:27449094"],
+      "changes": [ ... changes for that build ... ]
+    }
+  ]
+}
+```
+
+Each variant has its own `compatibility` list (the same identifiers as `game.compatibility`;
+`"generic"` is not allowed) and a complete `changes` list. The app picks the one variant
+whose compatibility matches the detected install, then resolves, applies, updates and
+reverts only that variant. The compatibility identifiers must be disjoint across variants
+so a build never matches two variants.
+
+When `variants` is used, `game.compatibility` is optional: omit it and it is derived as the
+union of all variant compatibility lists, which is what `acpatches list`, `info` and the app
+show. If `game.compatibility` is supplied it must match that union. A recipe cannot have
+both `changes` and `variants`. `parameters` are declared once at the top level and every
+variant may use their slots. Schema `2` recipes are skipped by older app versions that
+only understand schema `1`.
+
+Use `variants` when the two builds need different changes. If the same anchors, expected
+bytes and patches work on both builds, keep a single `changes` list and put both builds in
+`game.compatibility`.
 
 ### Preview image
 

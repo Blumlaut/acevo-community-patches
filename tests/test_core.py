@@ -439,6 +439,157 @@ class ParameterTests(Base):
             recipemod.load_recipe(good.path)
 
 
+class VariantRecipeTests(Base):
+    def make_variant_recipe(self, *, compat_a=None, compat_b=None, parameter=False):
+        compat_a = compat_a or ["version:9.9.9+release.1"]
+        compat_b = compat_b or ["version:8.8.8+release.2"]
+        raw = {
+            "schema": 2,
+            "id": "variant-patch",
+            "name": "Variant patch",
+            "version": "1.0.0",
+            "game": {
+                "exe": "AssettoCorsaEVO.exe",
+                "tested_with": compat_a + compat_b,
+            },
+            "variants": [
+                {
+                    "compatibility": compat_a,
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "file": "AssettoCorsaEVO.exe",
+                            "region": ".text",
+                            "anchors": [ANCHOR],
+                            "expect": EXPECT,
+                            "patch": PATCH,
+                            "guards": GUARDS,
+                        }
+                    ],
+                },
+                {
+                    "compatibility": compat_b,
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "file": "AssettoCorsaEVO.exe",
+                            "region": ".text",
+                            "anchors": [ANCHOR],
+                            "expect": EXPECT,
+                            "patch": "31 C0 C3",
+                            "guards": GUARDS,
+                        }
+                    ],
+                },
+            ],
+        }
+        if parameter:
+            raw["parameters"] = [
+                {
+                    "id": "value",
+                    "label": "Value",
+                    "type": "float",
+                    "default": 1.5,
+                    "min": -2.0,
+                    "max": 3.0,
+                    "step": 0.25,
+                }
+            ]
+            for variant in raw["variants"]:
+                change = variant["changes"][0]
+                change["expect"] = "00 00 00 00"
+                change["patch"] = [{"param": "value", "as": "float32le"}]
+                change["anchors"] = ["41 41 41 41"]
+                change["write_at"] = 4
+                change["guards"] = []
+        folder = self.lib / raw["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "recipe.json"
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        return recipemod.load_recipe(path)
+
+    def test_variants_load_and_derive_compatibility(self):
+        recipe = self.make_variant_recipe()
+        self.assertEqual(recipe.schema, 2)
+        self.assertEqual(recipe.changes, [])
+        self.assertEqual(
+            recipe.game.compatibility,
+            ["version:9.9.9+release.1", "version:8.8.8+release.2"],
+        )
+        self.assertEqual(len(recipe.variants), 2)
+        selected, error = recipe.resolve_for({"version:9.9.9+release.1"})
+        self.assertIsNone(error)
+        self.assertEqual(selected.variants, [])
+        self.assertEqual(selected.changes[0].patch, bytes.fromhex(PATCH))
+        selected, error = recipe.resolve_for({"version:8.8.8+release.2"})
+        self.assertIsNone(error)
+        self.assertEqual(selected.changes[0].patch, bytes.fromhex("31 C0 C3"))
+        _, error = recipe.resolve_for({"version:0.0.0"})
+        self.assertIn("no variant", error)
+
+    def test_overlapping_variant_builds_rejected(self):
+        with self.assertRaises(recipemod.RecipeError) as caught:
+            self.make_variant_recipe(
+                compat_a=["version:9.9.9+release.1"],
+                compat_b=["version:9.9.9+release.1"],
+            )
+        self.assertIn("already used", str(caught.exception))
+
+    def test_variants_must_be_schema_2_and_match_game_compatibility(self):
+        recipe = self.make_variant_recipe()
+        raw = json.loads(recipe.path.read_text(encoding="utf-8"))
+        raw["schema"] = 1
+        recipe.path.write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(recipemod.RecipeError) as caught:
+            recipemod.load_recipe(recipe.path)
+        self.assertIn("requires schema 2", str(caught.exception))
+
+        raw["schema"] = 2
+        raw["game"]["compatibility"] = ["version:9.9.9+release.1"]
+        recipe.path.write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(recipemod.RecipeError) as caught:
+            recipemod.load_recipe(recipe.path)
+        self.assertIn("must match the builds listed in variants", str(caught.exception))
+
+    def test_variants_select_for_install_and_apply(self):
+        recipe = self.make_variant_recipe()
+        self.install.identifiers = lambda: {"version:9.9.9+release.1"}
+        plan = self.plan(recipe)
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.hits[0].change.patch, bytes.fromhex(PATCH))
+
+        self.install.identifiers = lambda: {"version:8.8.8+release.2"}
+        plan = self.plan(recipe)
+        self.assertTrue(plan.ok, plan.errors)
+        self.assertEqual(plan.hits[0].change.patch, bytes.fromhex("31 C0 C3"))
+
+        original = self.exe.read_bytes()
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        self.assertNotEqual(self.exe.read_bytes(), original)
+        self.assertEqual(engine.revert_patch(self.store, recipe.id)["status"], "reverted")
+        self.assertEqual(self.exe.read_bytes(), original)
+
+    def test_variant_parameters_resolve_in_every_variant(self):
+        recipe = self.make_variant_recipe(parameter=True)
+        for variant in recipe.variants:
+            self.assertEqual(
+                variant.changes[0].patch, struct.pack("<f", 1.5)
+            )
+        custom = recipe.with_values({"value": 2.25})
+        for variant in custom.variants:
+            self.assertEqual(
+                variant.changes[0].patch, struct.pack("<f", 2.25)
+            )
+
+    def test_variant_no_match_is_refused(self):
+        recipe = self.make_variant_recipe(
+            compat_a=["version:1.0.0"], compat_b=["version:2.0.0"]
+        )
+        plan = self.plan(recipe)
+        self.assertFalse(plan.ok)
+        self.assertTrue(any("made for game version" in e for e in plan.errors))
+
+
 class UpdateTests(Base):
     def make_param_recipe(self, version: str = "1.0.0", *, reset_exe: bool = True):
         if reset_exe:
