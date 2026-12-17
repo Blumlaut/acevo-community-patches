@@ -21,7 +21,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 
-from . import updates
+from . import net, updates
 from . import recipe as recipes_mod
 from .recipe import Recipe, RecipeError
 from .store import data_root
@@ -154,7 +154,7 @@ def save_state(path: str | pathlib.Path, state: dict) -> None:
 
 
 def _get(url: str, *, timeout: float, opener, max_bytes: int) -> bytes:
-    open_url = opener or urllib.request.urlopen
+    open_url = opener or net.open_url
     request = urllib.request.Request(
         url,
         headers={

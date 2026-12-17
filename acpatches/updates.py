@@ -13,6 +13,8 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable
 
+from . import net
+
 LATEST_RELEASE_API = (
     "https://api.github.com/repos/Blumlaut/acevo-community-patches/releases/latest"
 )
@@ -70,7 +72,7 @@ def fetch_latest_tag(
     opener: Callable | None = None,
 ) -> str:
     """Ask GitHub for the latest release tag."""
-    open_url = opener or urllib.request.urlopen
+    open_url = opener or net.open_url
     request = urllib.request.Request(
         url,
         headers={

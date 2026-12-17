@@ -7,8 +7,8 @@ pip install -e ".[gui]"      # app + PySide6
 python -m unittest discover -s tests
 ```
 
-Python 3.9 or newer. The engine has no third-party dependencies; PySide6 is only needed
-for the app.
+Python 3.9 or newer. The engine's core has no third-party dependencies; `certifi`
+supplies CA roots for network checks and PySide6 is only needed for the app.
 
 ## Layout
 
@@ -18,6 +18,7 @@ for the app.
 | `acpatches/patterns.py` | hex/`??` pattern parsing and scanning |
 | `acpatches/kspkg.py` | `content.kspkg` reader/writer, XOR cipher, protobuf padding |
 | `acpatches/recipe.py` | recipe schema, validation, discovery |
+| `acpatches/net.py` | HTTPS requests with the bundled CA roots plus the system certificate store |
 | `acpatches/library.py` | patch-library updates: latest commit, snapshot download, validation, install |
 | `acpatches/engine.py` | resolve, plan, apply, verify, revert, status |
 | `acpatches/store.py` | per-install state file and backups |
@@ -53,6 +54,7 @@ python -m unittest discover -s tests      # 143 tests, ~17 s
   whole-file hash equality after revert; read-only checks against the real package
 - `test_library.py` — patch-library sync against synthetic snapshots and a fake opener:
   commit parsing, zip traversal, skipped recipes, rollback on failure, overlay order
+- `test_net.py` — bundled CA context and default HTTPS opener wiring
 - `test_presets.py` — preset file save/load/delete and rejection of malformed data
 - `test_gui_smoke.py` — window builds, scans, checkboxes toggle via real mouse clicks,
   options/presets round-trip, apply-all/revert-all selection (skipped when PySide6 is absent)
