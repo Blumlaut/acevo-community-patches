@@ -814,15 +814,25 @@ def discover(directory: str | pathlib.Path) -> list[Recipe]:
     return found
 
 
+def _newer_recipe(new: Recipe, old: Recipe) -> bool:
+    """True only when both recipe versions parse and ``new`` is newer."""
+    try:
+        return updates.is_newer(old.version, new.version)
+    except ValueError:
+        return False
+
+
 def discover_many(directories) -> list[Recipe]:
-    """Load several library roots; a later root overrides a patch of the same id."""
+    """Load several library roots; the newer recipe wins, earlier roots break ties."""
     merged: dict[str, Recipe] = {}
     for directory in directories:
         root = pathlib.Path(directory)
         if not root.is_dir():
             continue
         for recipe in _discover_dir(root):
-            merged[recipe.id] = recipe
+            existing = merged.get(recipe.id)
+            if existing is None or _newer_recipe(recipe, existing):
+                merged[recipe.id] = recipe
     if not merged:
         raise RecipeError("no recipes found")
     return list(merged.values())

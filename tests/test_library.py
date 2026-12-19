@@ -298,6 +298,27 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(recipes["shared"].version, "2.0.0")
         self.assertTrue(recipes["shared"].directory.is_relative_to(downloaded))
 
+    def test_discover_many_keeps_a_newer_local_recipe_over_stale_downloaded(self):
+        bundled = self.root / "bundled"
+        downloaded = self.root / "downloaded"
+        self._write(bundled, "shared", "1.2.0")
+        self._write(downloaded, "shared", "1.1.0")
+        recipes = {
+            r.id: r for r in recipes_mod.discover_many([bundled, downloaded])
+        }
+        self.assertEqual(recipes["shared"].version, "1.2.0")
+        self.assertTrue(recipes["shared"].directory.is_relative_to(bundled))
+
+    def test_discover_many_equal_versions_keep_the_first_root(self):
+        bundled = self.root / "bundled"
+        downloaded = self.root / "downloaded"
+        self._write(bundled, "shared", "1.2.0")
+        self._write(downloaded, "shared", "1.2.0")
+        recipes = {
+            r.id: r for r in recipes_mod.discover_many([bundled, downloaded])
+        }
+        self.assertTrue(recipes["shared"].directory.is_relative_to(bundled))
+
     def test_catalog_dirs_layers_bundled_then_downloaded(self):
         bundled = self.root / "bundled"
         downloaded = self.root / "downloaded"

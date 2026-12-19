@@ -440,6 +440,12 @@ where the newest recipe file wins by review, not by search order.
     backups\<patch id>\<file>.<sha>.bak    whole files, for kind "file"
 ```
 
+When the bundled/local patch folder and the downloaded library in
+`%LOCALAPPDATA%` both contain the same patch id, the recipe with the newer `version`
+wins; equal versions keep the bundled/local copy. This keeps a local checkout's recipe
+from being hidden by a stale downloaded library, while still letting downloaded updates
+override the older patches bundled with the app.
+
 One state folder per game folder (keyed by its path), so a second install never shares a
 backup. `status` compares the recorded state against the files on disk and reports
 `drifted` when something else changed them. Planning, apply, update and the GUI scan
