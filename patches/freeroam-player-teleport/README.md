@@ -4,16 +4,20 @@ Adds **Teleport** and **Navigate** buttons when you click another driver on the
 free-roam map, matching the buttons on landmark popups. You can click a driver
 marker on the map or that driver's row in the Players tab.
 
-- **Teleport** moves your car to that player's position.
-- **Navigate** starts route guidance to that player.
+- **Teleport** moves your car to that player's map coordinates, offset slightly
+along their heading so you do not spawn inside their car. The game resolves the
+ground height at the destination.
+- **Navigate** starts route guidance to their current position.
 
-Your own marker has no actions, and buttons stay disabled if the game does not
-report a matching driver from its current driver list.
+The buttons use the coordinates the game syncs for other players, so they keep
+working even when the game does not provide a driver/car id list. Your own marker
+has no actions, and buttons stay disabled while the game reports no coordinates
+for that player.
 
 This patch needs **Core: Loose file support** first. It works alongside the
-admin-tools and map-zoom patches. Teleport reuses the game's driver-navigation
-request and a small game-code change, so the recipe is pinned to the game
-version shown here; after a game update the patcher will refuse until it is
+admin-tools and map-zoom patches. Teleport and navigation reuse the game's
+navigation request and a small game-code change, so the recipe is pinned to the
+game version shown here; after a game update the patcher will refuse until it is
 updated.
 
 Revert restores the original files.

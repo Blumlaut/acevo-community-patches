@@ -2,16 +2,17 @@
 (() => {
     "use strict";
 
-    const TELEPORT_MAGIC_DEC = "7544848789798912"; // 0x001ACE0000000000
+    const COORD_SENTINEL = 0xACE1;
+    const COORD_SCALE = 2; // encoded units per metre (0.5 m precision)
+    const COORD_MIN_UNITS = -131072;
+    const COORD_MAX_UNITS = 131071;
+    const TELEPORT_OFFSET_M = 8;
     const POPUP_ID = "acevo-player-popup";
     const UI_FONT = "rajdhani,sans-serif";
-    const DRIVERS_CACHE_MS = 5000;
 
     let popup = null;
     let popupToken = 0;
-    let openCar = null;
-    let openPguid = null;
-    let driversCache = { at: 0, entries: [] };
+    let openTarget = null;
 
     function log(...args) {
         try {
@@ -49,18 +50,19 @@
         }
     }
 
-    function fixed64Text(value) {
+    function fixed64Value(value) {
         try {
             const state = window.ModelUIFreeRoamState;
             const poi = state && Array.isArray(state.poi) && state.poi[0];
             if (poi && poi.guid !== undefined && poi.guid !== null) {
                 if (typeof poi.guid === "number") return Number(value);
-                if (typeof poi.guid === "bigint") return BigInt(value);
+                if (typeof poi.guid === "bigint") return BigInt(Math.round(value));
+                if (typeof poi.guid === "string") return String(Math.round(value));
             }
         } catch (error) {
             /* use the string form */
         }
-        return value;
+        return String(Math.round(value));
     }
 
     function normalize(value) {
@@ -70,72 +72,112 @@
             .replace(/\s+/g, " ");
     }
 
-    function cleanName(value) {
-        return normalize(value).replace(/\s*#\s*\d+\s*$/, "");
+    function toArray(value) {
+        if (!value) return [];
+        if (Array.isArray(value)) return value;
+        const out = [];
+        const length = Number(value.length) || 0;
+        for (let i = 0; i < length; i += 1) {
+            out.push(value[i]);
+        }
+        return out;
     }
 
-    function findPguid(car, drivers) {
-        if (!Array.isArray(drivers) || !drivers.length) return null;
-        const name = cleanName(car.player_name);
-        const model = normalize(car.car_guid);
-        const carName = normalize(car.car_name);
-        let matches = drivers.filter((driver) => {
-            return driver && driver.car_id && name && cleanName(driver.driver_name) === name;
-        });
-        if (matches.length > 1 && model) {
-            const byModel = matches.filter((driver) => normalize(driver.car_mech) === model);
-            if (byModel.length === 1) matches = byModel;
+    function collectCars() {
+        const carsModel = window.ModelUIFreeRoamCars;
+        if (carsModel && carsModel.positions != null) {
+            const positions = toArray(carsModel.positions);
+            const details = toArray(carsModel.details);
+            if (positions.length || details.length) {
+                const count = Math.max(positions.length, details.length);
+                const out = [];
+                for (let index = 0; index < count; index += 1) {
+                    out.push({
+                        index: index,
+                        pos: positions[index] || null,
+                        detail: details[index] || positions[index] || null,
+                    });
+                }
+                return out;
+            }
         }
-        if (matches.length) return matches[0].car_id;
-        if (model) {
-            const byModel = drivers.filter((driver) => {
-                return driver && driver.car_id && normalize(driver.car_mech) === model;
-            });
-            if (byModel.length === 1) return byModel[0].car_id;
+        const state = window.ModelUIFreeRoamState;
+        if (state && state.cars_on_freeroam != null) {
+            const cars = toArray(state.cars_on_freeroam);
+            return cars.map((car, index) => ({index: index, pos: car, detail: car}));
         }
-        if (carName) {
-            const byName = drivers.filter((driver) => {
-                return driver && driver.car_id && normalize(driver.driver_name) === carName;
-            });
-            if (byName.length === 1) return byName[0].car_id;
+        return [];
+    }
+
+    function hasPosition(pos) {
+        if (!pos) return false;
+        const x = Number(pos.coord_x);
+        const z = Number(pos.coord_y);
+        return Number.isFinite(x) && Number.isFinite(z) && (x !== 0 || z !== 0);
+    }
+
+    function isPlayerEntry(entry) {
+        if (!entry) return false;
+        return !!((entry.pos && entry.pos.is_player) || (entry.detail && entry.detail.is_player));
+    }
+
+    function detailIdentity(detail) {
+        if (!detail) return null;
+        return {
+            car_number: detail.car_number,
+            player_name: detail.player_name,
+            car_guid: detail.car_guid,
+            car_name: detail.car_name,
+        };
+    }
+
+    function identityScore(detail, identity) {
+        if (!detail || !identity) return -1;
+        let matched = 0;
+        for (const key of ["car_number", "player_name", "car_guid", "car_name"]) {
+            const wanted = identity[key];
+            if (wanted === undefined || wanted === null || String(wanted).trim() === "") continue;
+            const actual = detail[key];
+            if (actual === undefined || actual === null) continue;
+            if (normalize(actual) !== normalize(wanted)) return -1;
+            matched += 1;
         }
+        return matched;
+    }
+
+    function findEntry(identity, hintIndex) {
+        const entries = collectCars();
+        let best = null;
+        let bestScore = -1;
+        for (const entry of entries) {
+            const score = identityScore(entry.detail, identity);
+            if (score < 0) continue;
+            if (score > bestScore || (score === bestScore && entry.index === hintIndex)) {
+                best = entry;
+                bestScore = score;
+            }
+        }
+        if (best && bestScore > 0) return best;
+        if (hintIndex !== undefined && entries[hintIndex]) return entries[hintIndex];
         return null;
     }
 
-    function requestDrivers(callback) {
-        const engine = window.engine;
-        if (!engine || typeof engine.on !== "function") {
-            callback(driversCache.entries);
-            return;
-        }
-        let done = false;
-        let handler = null;
-        const finish = (entries) => {
-            if (done) return;
-            done = true;
-            clearTimeout(timer);
-            try {
-                if (handler && typeof handler.clear === "function") handler.clear();
-            } catch (error) {
-                /* ignore */
-            }
-            callback(Array.isArray(entries) ? entries : []);
-        };
-        const timer = setTimeout(() => finish(driversCache.entries), 1500);
-        try {
-            handler = engine.on("FreeRoamResponseDriversList", (data) => {
-                const entries = data && Array.isArray(data.drivers)
-                    ? data.drivers
-                    : (Array.isArray(data) ? data : []);
-                if (entries.length) driversCache = { at: Date.now(), entries: entries };
-                finish(entries);
-            });
-        } catch (error) {
-            log("cannot listen for drivers", error);
-            finish(driversCache.entries);
-            return;
-        }
-        sendCommand("DriversList", { request: true });
+    function currentTargetEntry() {
+        if (!openTarget) return null;
+        const entry = findEntry(openTarget.identity, openTarget.hintIndex);
+        return entry && hasPosition(entry.pos) ? entry : null;
+    }
+
+    function packCoordinates(x, z) {
+        const unitsX = Math.round(x * COORD_SCALE);
+        const unitsZ = Math.round(z * COORD_SCALE);
+        if (!Number.isFinite(unitsX) || !Number.isFinite(unitsZ)) return null;
+        if (unitsX < COORD_MIN_UNITS || unitsX > COORD_MAX_UNITS) return null;
+        if (unitsZ < COORD_MIN_UNITS || unitsZ > COORD_MAX_UNITS) return null;
+        const encodedX = unitsX < 0 ? unitsX + 0x40000 : unitsX;
+        const encodedZ = unitsZ < 0 ? unitsZ + 0x40000 : unitsZ;
+        // 16-bit sentinel + two signed 18-bit coordinates: 52 bits, exact as a JS number
+        return COORD_SENTINEL * 0x1000000000 + encodedX * 0x40000 + encodedZ;
     }
 
     function makeButton(label, onClick) {
@@ -191,12 +233,24 @@
         });
     }
 
+    function refreshPopupTarget() {
+        if (!popup) return false;
+        const entry = currentTargetEntry();
+        if (entry) {
+            setPopupStatus("");
+            setActionsEnabled(true);
+            return true;
+        }
+        setPopupStatus(translate("lblPlayerNotFound", "Player not found"));
+        setActionsEnabled(false);
+        return false;
+    }
+
     function closePopup() {
         popupToken += 1;
         if (popup && popup.parentNode) popup.parentNode.removeChild(popup);
         popup = null;
-        openCar = null;
-        openPguid = null;
+        openTarget = null;
     }
 
     function placePopup(anchor) {
@@ -218,15 +272,49 @@
         popup.style.top = Math.round(top) + "px";
     }
 
-    function openPlayerPopup(car, anchor) {
-        if (!car || car.is_player) {
+    function sendTargetCommand(label, mode) {
+        const entry = currentTargetEntry();
+        if (!entry) {
+            refreshPopupTarget();
+            return;
+        }
+        let x = Number(entry.pos.coord_x);
+        let z = Number(entry.pos.coord_y);
+        if (teleport) {
+            // Offset along the target's heading so we do not land inside their car.
+            const angle = Number(entry.pos.car_angle);
+            const radians = Number.isFinite(angle) ? angle * Math.PI / 180 : 0;
+            x += Math.cos(radians) * TELEPORT_OFFSET_M;
+            z += Math.sin(radians) * TELEPORT_OFFSET_M;
+        }
+        const packed = packCoordinates(x, z);
+        if (packed === null) {
+            refreshPopupTarget();
+            return;
+        }
+        const teleport = mode === "teleport";
+        closePopup();
+        sendCommand("NavigateTo", {
+            dest_type: "FreeRoamNavigationDest_TO_POI",
+            type: teleport ? "FreeRoamNavigationType_SHORT" : "FreeRoamNavigationType_FAST",
+            poi_id: fixed64Value(packed),
+        });
+        log(teleport ? "teleport request" : "navigate request", label, x, z, packed);
+    }
+
+    function openPlayerPopup(entry, anchor) {
+        if (!entry || !entry.detail || isPlayerEntry(entry)) {
             closePopup();
             return;
         }
         closePopup();
         if (!document.getElementById("panelPlayers")) return;
         const token = popupToken;
-        openCar = car;
+        const detail = entry.detail;
+        openTarget = {
+            identity: detailIdentity(detail),
+            hintIndex: entry.index,
+        };
 
         const panel = document.createElement("div");
         panel.id = POPUP_ID;
@@ -257,9 +345,9 @@
             "overflow:hidden",
             "text-overflow:ellipsis",
         ].join(";"));
-        const label = String(car.player_name || "").trim();
-        const number = car.car_number !== undefined && car.car_number !== null && String(car.car_number).trim()
-            ? " #" + String(car.car_number).trim()
+        const label = String(detail.player_name || "").trim();
+        const number = detail.car_number !== undefined && detail.car_number !== null && String(detail.car_number).trim()
+            ? " #" + String(detail.car_number).trim()
             : "";
         name.textContent = (label || translate("lblPlayer", "Player")) + number;
         panel.appendChild(name);
@@ -282,28 +370,10 @@
         controls.setAttribute("style", "display:flex;gap:0.45rem;pointer-events:auto;");
 
         const teleport = makeButton(translate("btnTeleport", "Teleport"), () => {
-            if (!openCar || !openPguid) return;
-            const pguid = openPguid;
-            closePopup();
-            sendCommand("NavigateTo", {
-                dest_type: "FreeRoamNavigationDest_TO_DRIVER",
-                type: "FreeRoamNavigationType_FAST",
-                poi_id: fixed64Text(TELEPORT_MAGIC_DEC),
-                chase_car_id: pguid,
-            });
-            log("teleport request", label, pguid);
+            sendTargetCommand(label, "teleport");
         });
         const navigate = makeButton(translate("btnNavigate", "Navigate"), () => {
-            if (!openCar || !openPguid) return;
-            const pguid = openPguid;
-            closePopup();
-            sendCommand("NavigateTo", {
-                dest_type: "FreeRoamNavigationDest_TO_DRIVER",
-                type: "FreeRoamNavigationType_FAST",
-                poi_id: fixed64Text("0"),
-                chase_car_id: pguid,
-            });
-            log("navigate request", label, pguid);
+            sendTargetCommand(label, "navigate");
         });
         controls.appendChild(teleport);
         controls.appendChild(navigate);
@@ -315,54 +385,26 @@
 
         document.body.appendChild(panel);
         popup = panel;
-        openPguid = null;
         setActionsEnabled(false);
         placePopup(anchor);
         window.setTimeout(() => {
             if (popup === panel) placePopup(anchor);
         }, 60);
 
-        const cachedEntries = Date.now() - driversCache.at <= DRIVERS_CACHE_MS && driversCache.entries.length > 0
-            ? driversCache.entries
-            : null;
-        const applyEntries = (entries) => {
-            if (popup !== panel || token !== popupToken) return;
-            const pguid = findPguid(car, entries);
-            if (pguid) {
-                openPguid = pguid;
-                setPopupStatus("");
-                setActionsEnabled(true);
-            } else {
-                setPopupStatus(translate("lblPlayerNotFound", "Player not found"));
-                setActionsEnabled(false);
-            }
-        };
-        if (cachedEntries) {
-            applyEntries(cachedEntries);
-        }
-        requestDrivers((entries) => {
-            if (popup !== panel || token !== popupToken) return;
-            applyEntries(entries && entries.length ? entries : (driversCache.entries || []));
-        });
-    }
-
-    function carsVisible() {
-        const state = window.ModelUIFreeRoamState;
-        const cars = state && Array.isArray(state.cars_on_freeroam) ? state.cars_on_freeroam : [];
-        return cars.filter((car) => car && car.coord_x != 0 && car.coord_y != 0);
+        if (token === popupToken) refreshPopupTarget();
     }
 
     function carForMarker(marker) {
-        const cars = carsVisible();
+        const entries = collectCars();
         const match = /(?:^|\s)driver-(\d+)(?:\s|$)/.exec(marker.className || "");
         if (match) {
             const index = Number(match[1]);
-            if (cars[index]) return cars[index];
+            if (entries[index]) return entries[index];
         }
         const parent = marker.parentElement;
         if (parent) {
             const index = Array.prototype.indexOf.call(parent.children, marker);
-            if (index >= 0 && cars[index]) return cars[index];
+            if (index >= 0 && entries[index]) return entries[index];
         }
         return null;
     }
@@ -399,11 +441,11 @@
         }
         const marker = target.closest("#driverMarkers .drivermarker");
         if (marker) {
-            const car = carForMarker(marker);
-            if (car && !car.is_player) {
+            const entry = carForMarker(marker);
+            if (entry && !isPlayerEntry(entry)) {
                 if (event.preventDefault) event.preventDefault();
                 if (event.stopPropagation) event.stopPropagation();
-                openPlayerPopup(car, marker);
+                openPlayerPopup(entry, marker);
                 return;
             }
             closePopup();
@@ -412,9 +454,13 @@
         const row = target.closest("#panelPlayers .player .poi-item-header");
         if (row) {
             const playerRow = row.closest(".player") || row;
-            const car = carFromNode(playerRow);
-            if (car && !car.is_player) {
-                openPlayerPopup(car, row);
+            const detail = carFromNode(playerRow);
+            if (detail && !detail.is_player) {
+                const entry = findEntry(detailIdentity(detail));
+                openPlayerPopup(
+                    entry || {index: undefined, pos: null, detail: detail},
+                    row
+                );
                 return;
             }
         }
@@ -427,5 +473,6 @@
 
     window.setInterval(() => {
         if (popup && !document.querySelector("#panelPlayers")) closePopup();
+        else if (popup) refreshPopupTarget();
     }, 500);
 })();

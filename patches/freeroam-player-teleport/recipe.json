@@ -2,11 +2,11 @@
   "schema": 2,
   "id": "freeroam-player-teleport",
   "name": "Free roam map: teleport and navigate to players",
-  "version": "1.1.0",
+  "version": "1.2.1",
   "authors": [
     "Blumlaut"
   ],
-  "description": "Lets you click another driver on the free-roam map to open a player popup with Teleport and Navigate buttons, like the buttons for map landmarks. Teleport moves your car to that player's position; Navigate starts route guidance to them. Other drivers are only shown when the game reports them, and your own marker has no actions.",
+  "description": "Lets you click another driver on the free-roam map to open a player popup with Teleport and Navigate buttons, like the buttons for map landmarks. Teleport moves your car next to that player's map coordinates with a slight offset to avoid overlapping their car; Navigate starts route guidance to their current position. Works from the coordinates the game syncs for other players, without a driver list, and your own marker has no actions.",
   "requires": [
     "prefer-loose-overrides"
   ],
@@ -37,11 +37,26 @@
           "file": "AssettoCorsaEVO.exe",
           "region": ".text",
           "anchors": [
-            "BB FF FF C5 F8 10 00 C5 F8 11 44 24 50 41 B1 01 48 8D 54 24 50 48 8B CE E8 9F EA 8C FE 44 89 7D D0 49 8B 5E 10 B9 18 00 00 00 E8 BF 4E 8D FE 48 89 44 24 70 48"
+            "48 8B 15 ?? ?? ?? ?? 48 85 D2 74 ?? 44 0F B6 C8 48 8B CE E8 E6 29 96 FE EB 47 83 F8 02 75 ??"
           ],
-          "write_at": 24,
-          "expect": "E8 9F EA 8C FE",
-          "patch": "E8 7B BA AA FE",
+          "write_at": 19,
+          "expect": "E8 E6 29 96 FE",
+          "patch": "E8 C4 BA AA FE",
+          "guards": [
+            "EB 47 83 F8 02 75"
+          ],
+          "guard_window": 64
+        },
+        {
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "38 49 8B E3 41 5F 41 5E 5D C3 E8 EF D2 E3 FF 90 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+          ],
+          "write_at": 16,
+          "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+          "patch": "48 89 D0 48 C1 E8 24 3D E1 AC 00 00 0F 85 DF 00 00 00 53 56 57 48 81 EC A0 00 00 00 48 89 CB 48 89 D6 44 89 C7 0F 57 C0 0F 11 04 24 0F 11 44 24 10 0F 11 44 24 20 0F 11 44 24 30 B8 00 00 80 3F 89 04 24 89 44 24 14 89 44 24 28 89 44 24 3C C7 44 24 34 00 00 FA 44 48 89 F0 48 C1 E8 12 25 FF FF 03 00 C1 E0 0E C1 F8 0E F3 0F 2A C0 B9 00 00 00 3F 66 0F 6E D1 F3 0F 59 C2 F3 0F 11 44 24 30 89 F0 25 FF FF 03 00 C1 E0 0E C1 F8 0E F3 0F 2A C8 F3 0F 59 CA F3 0F 11 4C 24 38 48 8D 4C 24 40 48 8D 14 24 45 31 C0 E8 67 5A 84 02 85 FF 0F 84 1B 00 00 00 48 89 D9 48 8D 54 24 40 41 89 F8 41 B9 01 00 00 00 E8 79 8A 2B 01 E9 0D 00 00 00 48 89 D9 48 8D 54 24 40 E8 D7 54 2C 01 48 8D 4C 24 40 E8 6D B9 97 02 48 81 C4 A0 00 00 00 5F 5E 5B C3 E9 CD 8D 2B 01",
           "guards": [],
           "guard_window": 0
         },
@@ -50,11 +65,11 @@
           "file": "AssettoCorsaEVO.exe",
           "region": ".text",
           "anchors": [
-            "38 49 8B E3 41 5F 41 5E 5D C3 E8 EF D2 E3 FF 90 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+            "4C 8B 91 A8 00 00 00 C6 44 24 30 00 44 89 6C 24 28 C5 FB 10 35 44 7E 11 01"
           ],
-          "write_at": 16,
-          "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
-          "patch": "48 B8 00 00 00 00 00 CE 1A 00 48 39 05 02 04 FF 06 74 05 E9 8B 8C 2B 01 53 56 57 48 83 EC 60 48 89 CB 48 89 D6 48 89 D9 E8 A6 80 11 01 4C 8B 10 4C 8B 58 08 4D 39 DA 73 5B 4D 8B 42 40 48 8D 05 A7 D7 2C 07 4D 85 C0 4C 0F 44 C0 49 8B 40 10 48 3B 06 75 37 49 8B 40 18 48 3B 46 08 75 2D 48 8D 4C 24 20 49 8D 92 D4 38 00 00 45 31 C0 E8 A1 5A 84 02 48 89 D9 48 8D 54 24 20 E8 34 55 2C 01 48 8D 4C 24 20 E8 CA B9 97 02 EB 09 49 81 C2 F0 46 00 00 EB A0 48 83 C4 60 5F 5E 5B C3",
+          "write_at": 17,
+          "expect": "C5 FB 10 35 44 7E 11 01",
+          "patch": "C5 FB 10 35 24 48 01 01",
           "guards": [],
           "guard_window": 0
         },
@@ -89,11 +104,26 @@
           "file": "AssettoCorsaEVO.exe",
           "region": ".text",
           "anchors": [
-            "C5 F8 10 00 C5 F8 11 44 24 50 41 B1 01 48 8D 54 24 50 48 8B CE E8 ?? ?? ?? ?? 89 7D D0 49 8B 5E 10 B9 18 00 00 00 E8 ?? ?? ?? ?? 48 89 44 24 70 48"
+            "48 8B 15 ?? ?? ?? ?? 48 85 D2 74 ?? 44 0F B6 C8 48 8B CE E8 49 6D 95 FE EB 47 83 F8 02 75 ??"
           ],
-          "write_at": 21,
-          "expect": "E8 31 27 8C FE",
-          "patch": "E8 EC 0D AA FE",
+          "write_at": 19,
+          "expect": "E8 49 6D 95 FE",
+          "patch": "E8 35 0E AA FE",
+          "guards": [
+            "EB 47 83 F8 02 75"
+          ],
+          "guard_window": 64
+        },
+        {
+          "kind": "bytes",
+          "file": "AssettoCorsaEVO.exe",
+          "region": ".text",
+          "anchors": [
+            "38 49 8B E3 41 5F 41 5E 5D C3 E8 23 BD E3 FF 90 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+          ],
+          "write_at": 16,
+          "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
+          "patch": "48 89 D0 48 C1 E8 24 3D E1 AC 00 00 0F 85 DF 00 00 00 53 56 57 48 81 EC A0 00 00 00 48 89 CB 48 89 D6 44 89 C7 0F 57 C0 0F 11 04 24 0F 11 44 24 10 0F 11 44 24 20 0F 11 44 24 30 B8 00 00 80 3F 89 04 24 89 44 24 14 89 44 24 28 89 44 24 3C C7 44 24 34 00 00 FA 44 48 89 F0 48 C1 E8 12 25 FF FF 03 00 C1 E0 0E C1 F8 0E F3 0F 2A C0 B9 00 00 00 3F 66 0F 6E D1 F3 0F 59 C2 F3 0F 11 44 24 30 89 F0 25 FF FF 03 00 C1 E0 0E C1 F8 0E F3 0F 2A C8 F3 0F 59 CA F3 0F 11 4C 24 38 48 8D 4C 24 40 48 8D 14 24 45 31 C0 E8 37 1A 86 02 85 FF 0F 84 1B 00 00 00 48 89 D9 48 8D 54 24 40 41 89 F8 41 B9 01 00 00 00 E8 A9 1C 2C 01 E9 0D 00 00 00 48 89 D9 48 8D 54 24 40 E8 87 F4 2C 01 48 8D 4C 24 40 E8 5D 79 99 02 48 81 C4 A0 00 00 00 5F 5E 5B C3 E9 FD 1F 2C 01",
           "guards": [],
           "guard_window": 0
         },
@@ -102,11 +132,11 @@
           "file": "AssettoCorsaEVO.exe",
           "region": ".text",
           "anchors": [
-            "38 49 8B E3 41 5F 41 5E 5D C3 E8 23 BD E3 FF 90 CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC"
+            "4C 8B 91 A8 00 00 00 C6 44 24 30 00 44 89 6C 24 28 C5 FB 10 35 94 AC 11 01"
           ],
-          "write_at": 16,
-          "expect": "CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC CC",
-          "patch": "48 B8 00 00 00 00 00 CE 1A 00 48 39 05 12 46 01 07 74 05 E9 BB 1E 2C 01 53 56 57 48 83 EC 60 48 89 CB 48 89 D6 48 89 D9 E8 66 DD 11 01 4C 8B 10 4C 8B 58 08 4D 39 DA 73 5B 4D 8B 42 40 48 8D 05 77 32 2F 07 4D 85 C0 4C 0F 44 C0 49 8B 40 10 48 3B 06 75 37 49 8B 40 18 48 3B 46 08 75 2D 48 8D 4C 24 20 49 8D 92 D4 38 00 00 45 31 C0 E8 71 1A 86 02 48 89 D9 48 8D 54 24 20 E8 E4 F4 2C 01 48 8D 4C 24 20 E8 BA 79 99 02 EB 09 49 81 C2 F0 46 00 00 EB A0 48 83 C4 60 5F 5E 5B C3",
+          "write_at": 17,
+          "expect": "C5 FB 10 35 94 AC 11 01",
+          "patch": "C5 FB 10 35 54 73 01 01",
           "guards": [],
           "guard_window": 0
         },
