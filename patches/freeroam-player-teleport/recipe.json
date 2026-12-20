@@ -2,11 +2,11 @@
   "schema": 2,
   "id": "freeroam-player-teleport",
   "name": "Free roam map: teleport and navigate to players",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "authors": [
     "Blumlaut"
   ],
-  "description": "Lets you click another driver on the free-roam map to open a player popup with Teleport and Navigate buttons, like the buttons for map landmarks. Teleport snaps to the nearest road from the game's road network and places your car slightly away from that player along the road to avoid overlapping them; Navigate starts route guidance to their current position. Works from the coordinates the game syncs for other players, without a driver list, and your own marker has no actions.",
+  "description": "Lets you click another driver on the free-roam map to open a player popup with Teleport and Navigate buttons, like the buttons for map landmarks. Teleport snaps to the nearest road from the game's road network, places your car slightly away from that player along the road to avoid overlapping them, and resumes the paused game mode after closing the map; Navigate starts route guidance to their current position. Works from the coordinates the game syncs for other players, without a driver list, and your own marker has no actions.",
   "requires": [
     "prefer-loose-overrides"
   ],

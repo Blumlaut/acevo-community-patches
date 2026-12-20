@@ -8,7 +8,9 @@ marker on the map or that driver's row in the Players tab.
 network and places your car a few metres along the road away from the player, so
 you do not spawn inside their car. If road data is unavailable it falls back to
 an offset along the player's heading. The game resolves the ground height and
-applies its normal temporary teleport ghosting/collision protection.
+applies its normal temporary teleport ghosting/collision protection. Teleport also
+resumes the game mode after closing the map, matching the normal map close path,
+so paused audio and gameplay resume.
 - **Navigate** starts route guidance to their current position.
 
 The buttons use the coordinates the game syncs for other players, so they keep

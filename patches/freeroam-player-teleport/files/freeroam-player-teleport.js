@@ -40,20 +40,32 @@
         return fallback;
     }
 
-    function sendCommand(name, payload) {
+    function triggerUICommand(command, payload) {
         const engine = window.engine;
         if (!engine || typeof engine.trigger !== "function") {
             log("engine unavailable");
-            return;
+            return false;
         }
-        const command = "FreeRoamRequest" + name;
         const data = Object.assign({}, payload || {});
         data.__Type = command;
         try {
             engine.trigger("OnUICommand", command, data);
+            return true;
         } catch (error) {
             log("command failed", command, error);
+            return false;
         }
+    }
+
+    function sendCommand(name, payload) {
+        return triggerUICommand("FreeRoamRequest" + name, payload);
+    }
+
+    function resumeGameMode() {
+        // The map pauses the game mode when it opens; teleport closes the map
+        // through the game's loading-page event, so resume it explicitly like
+        // the normal map close and Reset Car paths do.
+        triggerUICommand("GameModeRequestResume");
     }
 
     function fixed64Value(value) {
@@ -452,6 +464,7 @@
                 type: teleport ? "FreeRoamNavigationType_SHORT" : "FreeRoamNavigationType_FAST",
                 poi_id: fixed64Value(packed),
             });
+            if (teleport) resumeGameMode();
             log(teleport ? "teleport request" : "navigate request", label, x, z, packed, placement);
         };
         if (!teleport) {
