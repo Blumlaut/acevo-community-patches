@@ -80,6 +80,8 @@ Existing patches remain game patches by default.
 | **Video settings: unlock hidden quality options** | Exposes engine settings missing from the Video Settings screen: Volumetrics and Veil can be turned Off, and Mirror View Distance and Ground Quality get their own sliders. |
 | **Force feedback: mute in walk mode and free camera** | While walking (F9) or using the free camera, the steering wheel stops receiving force feedback. |
 | **Force feedback: mute when game is in background** | While another window is active (alt-tab or another monitor), the steering wheel stops receiving force feedback until the game is focused again. |
+| **Free roam traffic density (game)** | Adjusts the game's Off/Low/Medium/High traffic car limits, the global traffic ceiling and the lane-length density scaling. |
+| **Free roam traffic density (dedicated server)** | Same traffic density tuning for `AssettoCorsaEVOServer.exe`. |
 
 You can also place your own files in the game folder to replace the game's — no
 unpacking of the content archive needed. See

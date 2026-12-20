@@ -1,0 +1,177 @@
+{
+  "schema": 1,
+  "id": "traffic-density-server",
+  "name": "Free roam traffic density (dedicated server)",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Tunes the dedicated server traffic quality values and density caps. The server maps Off/Low/Medium/High traffic quantity to a hard max_cars value of 0/10/20/40, then each viewer is limited by drivable lane length divided by traffic_meters_per_car (with a minimum), and the total is capped by max_total_cars. Lower traffic_meters_per_car or raise max_total_cars if higher settings still do not fill the roads. Applies to AssettoCorsaEVOServer.exe; restart the server/session after applying.",
+  "parameters": [
+    {
+      "id": "low_max_cars",
+      "label": "Low max cars",
+      "type": "integer",
+      "default": 10,
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "unit": "cars",
+      "help": "Max traffic cars used by the Low quantity setting (game default 10)."
+    },
+    {
+      "id": "medium_max_cars",
+      "label": "Medium max cars",
+      "type": "integer",
+      "default": 20,
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "unit": "cars",
+      "help": "Max traffic cars used by the Medium quantity setting (game default 20)."
+    },
+    {
+      "id": "high_max_cars",
+      "label": "High max cars",
+      "type": "integer",
+      "default": 40,
+      "min": 0,
+      "max": 200,
+      "step": 1,
+      "unit": "cars",
+      "help": "Max traffic cars used by the High quantity setting (game default 40)."
+    },
+    {
+      "id": "max_total_cars",
+      "label": "Global traffic ceiling",
+      "type": "integer",
+      "default": 80,
+      "min": 0,
+      "max": 400,
+      "step": 1,
+      "unit": "cars",
+      "help": "Global ceiling applied to the sum of per-viewer local traffic caps (game default 80)."
+    },
+    {
+      "id": "meters_per_car",
+      "label": "Metres of lane per car",
+      "type": "float",
+      "default": 50.0,
+      "min": 5.0,
+      "max": 200.0,
+      "step": 5.0,
+      "unit": "m/car",
+      "help": "Local traffic cap scales with drivable lane length divided by this value; lower it to allow denser local traffic (game default 50, minimum 5)."
+    }
+  ],
+  "game": {
+    "exe": "AssettoCorsaEVOServer.exe",
+    "compatibility": [
+      "version:0.10.2+release.122",
+      "steam:27449200"
+    ],
+    "tested_with": [
+      "version:0.10.2+release.122",
+      "steam:27449200"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVOServer.exe",
+      "region": ".text",
+      "anchors": [
+        "41 C7 41 18 28 00 00 00 EB 18 41 C7 41"
+      ],
+      "write_at": 4,
+      "expect": "28 00 00 00",
+      "patch": [
+        {
+          "param": "high_max_cars",
+          "as": "int32le"
+        }
+      ]
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVOServer.exe",
+      "region": ".text",
+      "anchors": [
+        "41 C7 41 18 14 00 00 00 EB 0E 41 C7 41"
+      ],
+      "write_at": 4,
+      "expect": "14 00 00 00",
+      "patch": [
+        {
+          "param": "medium_max_cars",
+          "as": "int32le"
+        }
+      ]
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVOServer.exe",
+      "region": ".text",
+      "anchors": [
+        "41 C7 41 18 0A 00 00 00 EB 04 45 89"
+      ],
+      "write_at": 4,
+      "expect": "0A 00 00 00",
+      "patch": [
+        {
+          "param": "low_max_cars",
+          "as": "int32le"
+        }
+      ]
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVOServer.exe",
+      "anchors": [
+        "00 00 00 00 00 00 00 40 00 00 00 00 00 00 49 40"
+      ],
+      "write_at": 8,
+      "expect": "00 00 00 00 00 00 49 40",
+      "patch": [
+        {
+          "param": "meters_per_car",
+          "as": "float64le"
+        }
+      ]
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVOServer.exe",
+      "anchors": [
+        "00 00 00 00 00 00 49 40 00 00 00 00 00 00 10 40 00 00 00 00 00 00 10 40 00 00 00 00 00 80 51 40"
+      ],
+      "write_at": 0,
+      "expect": "00 00 00 00 00 00 49 40",
+      "patch": [
+        {
+          "param": "meters_per_car",
+          "as": "float64le"
+        }
+      ]
+    },
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVOServer.exe",
+      "anchors": [
+        "00 00 00 00 00 00 34 40 00 00 00 00 00 00 34 40 50 00 00 00 50 00 00 00"
+      ],
+      "write_at": 16,
+      "expect": "50 00 00 00 50 00 00 00",
+      "patch": [
+        {
+          "param": "max_total_cars",
+          "as": "int32le"
+        },
+        {
+          "param": "max_total_cars",
+          "as": "int32le"
+        }
+      ]
+    }
+  ]
+}
