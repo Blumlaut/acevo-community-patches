@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "photo-mode-pro",
+  "name": "Photo mode: photographer controls and focus guide",
+  "version": "1.0.2",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Expands the free-camera / photo-mode panel with photographer controls for depth of field: standard f-numbers (f/1.2 to f/22) mapped to real aperture diameter from the current FOV, a logarithmic 0.3 m to 1000 m manual focus slider with fine nudge and hyperfocal/infinity buttons, autofocus readout for Focus on Car, near/far/hyperfocal depth-of-field guide with a live scale, bokeh strength, and the engine's hidden lens-effect fields (vignette, vignette radius, chromatic aberration, fisheye). Adds an optional centre-screen focus overlay. The stock 0..1 DOF slider and 0..75 m focus slider are replaced by these controls; all values use the same FreeCameraSettings fields as the stock controls, so the engine handles them exactly like the built-in controls. Needs Core: Loose file support.",
+  "requires": [
+    "prefer-loose-overrides"
+  ],
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.1+release.112",
+      "steam:27315482",
+      "version:0.10.2+release.122",
+      "steam:27449094"
+    ],
+    "tested_with": [
+      "version:0.10.1+release.112",
+      "steam:27315482",
+      "version:0.10.2+release.122",
+      "steam:27449094"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "container": "content.kspkg",
+      "file": "uiresources\\js\\components.js",
+      "anchors": [
+        "2F 2F 23 20 73 6F 75 72 63 65 4D 61 70 70 69 6E 67 55 52 4C 3D 63 6F 6D 70 6F 6E 65 6E 74 73 2E 6A 73 2E 6D 61 70"
+      ],
+      "write_at": 0,
+      "expect": "2F 2F 23 20 73 6F 75 72 63 65 4D 61 70 70 69 6E 67 55 52 4C 3D 63 6F 6D 70 6F 6E 65 6E 74 73 2E 6A 73 2E 6D 61 70 0A",
+      "patch": "69 6D 70 6F 72 74 28 27 2E 2F 70 68 6F 74 6F 2D 6D 6F 64 65 2D 70 72 6F 2E 6A 73 27 29 3B 20 20 20 20 20 20 20 20 0A"
+    },
+    {
+      "kind": "loose",
+      "target": "uiresources/js/photo-mode-pro.js",
+      "replace": "files/photo-mode-pro.js"
+    }
+  ]
+}

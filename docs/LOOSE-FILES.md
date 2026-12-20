@@ -31,6 +31,9 @@ the game again. Nothing else in the install is touched.
 - You can also add **new files** the game does not have. The *Free roam map: admin
   tools* patch works like this: it replaces `uiresources\ingame.html` and adds a new
   script next to it, `uiresources\js\freeroam-admin.js`.
+- The *Photo mode: photographer controls and focus guide* patch also adds a new
+  script, `uiresources\js\photo-mode-pro.js`, imported from the game's interface
+  bundle so it does not need to replace `ingame.html`.
 - Without **Core: Loose file support** applied, the game ignores loose files.
 - The core patch is made for a specific game version, so it needs to be re-applied after every update.
 
