@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "id": "hide-nameplates-with-hud",
-  "name": "HUD: hide driver nameplates when the HUD is hidden",
-  "version": "1.0.0",
+  "name": "HUD: hide nameplates and free-roam POI panel when hidden",
+  "version": "1.1.0",
   "authors": [
     "Blumlaut"
   ],
-  "description": "Hides the driver nameplates above cars whenever the HUD is hidden with the H key, the HUD visibility toggle or when the HUD starts hidden. The Gameplay 'Driver nameplates' setting is unchanged, and nameplates come back as configured when the HUD is shown again.",
+  "description": "Hides the driver nameplates above cars and the free-roam current POI / activity card whenever the HUD is hidden with the H key, the HUD visibility toggle or when the HUD starts hidden. The Gameplay 'Driver nameplates' setting is unchanged, and the hidden elements come back as configured when the HUD is shown again.",
   "game": {
     "exe": "AssettoCorsaEVO.exe",
     "compatibility": [
@@ -32,7 +32,7 @@
       ],
       "write_at": 0,
       "expect": "2F 2A 23 20 73 6F 75 72 63 65 4D 61 70 70 69 6E 67 55 52 4C 3D 64 61 74 61 3A 61 70 70 6C 69 63 61 74 69 6F 6E 2F 6A 73 6F 6E 3B 62",
-      "patch": "62 6F 64 79 2E 68 69 64 65 2D 68 75 64 20 6B 73 2D 6E 61 6D 65 70 6C 61 74 65 73 7B 64 69 73 70 6C 61 79 3A 6E 6F 6E 65 7D 0A 2F 2A",
+      "patch": "62 6F 64 79 2E 68 69 64 65 2D 68 75 64 20 6B 73 2D 6E 61 6D 65 70 6C 61 74 65 73 2C 62 6F 64 79 2E 68 69 64 65 2D 68 75 64 20 6B 73 2D 68 75 64 2D 63 75 72 72 65 6E 74 2D 70 6F 69 7B 64 69 73 70 6C 61 79 3A 6E 6F 6E 65 7D 0A 2F 2A",
       "guards": [
         "65 79 4A 32 5A 58 4A 7A 61 57 39 75"
       ],

@@ -79,7 +79,7 @@ Existing patches remain game patches by default.
 | **Walk mode: field of view and zoom** | Adjustable walking and zoomed field of view; while walking (F9), hold the left mouse button to zoom in. Only works while the game window is active. |
 | **Walk mode: reduce head bobbing** | Makes the camera bob while walking steadier and lets you scale the idle sway while standing still. Adjustable from off to stronger than normal; head-bob defaults to half. |
 | **Walk mode: walk and run speed** | While walking (F9), walking and running speed are multiplied. Adjustable from 0.5× to 4×; default is 2×, and 1× is normal speed. |
-| **HUD: hide driver nameplates with the HUD** | Hides the driver nameplates above cars whenever the HUD is hidden with the H key or when the HUD starts hidden; showing the HUD brings them back as configured in the Gameplay setting. |
+| **HUD: hide nameplates and POI panel with the HUD** | Hides the driver nameplates above cars and the free-roam current POI / activity card whenever the HUD is hidden with the H key or when the HUD starts hidden; showing the HUD brings them back. |
 | **Free roam map: zoom out further** | The free-roam map can zoom out twice as far, so more of the map fits on screen. |
 | **Free roam map: admin tools** | Shows each driver's car number in the Players tab of the free-roam map for everyone, and adds an Admin menu for server admins: kick, ban, mute/unmute, send to pits and disqualify. Needs Core: Loose file support. |
 | **Free roam map: teleport and navigate to players** | Click another driver on the free-roam map to get a popup with Teleport and Navigate buttons, matching landmark popups. Own marker has no actions. Needs Core: Loose file support. |
