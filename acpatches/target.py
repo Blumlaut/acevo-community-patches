@@ -8,15 +8,74 @@ import os
 import pathlib
 import re
 import sys
+from dataclasses import dataclass
+
+GAME = "game"
+SERVER = "server"
 
 APPID = "3058630"
 GAME_DIR_NAME = "Assetto Corsa EVO"
 EXE_NAME = "AssettoCorsaEVO.exe"
+
+SERVER_APPID = "4564210"
+SERVER_DIR_NAME = "Assetto Corsa EVO Dedicated Server"
+SERVER_EXE_NAME = "AssettoCorsaEVOServer.exe"
+
 _VERSION_RE = re.compile(rb"\d{1,3}\.\d{1,3}\.\d{1,3}\+release\.\d{1,4}")
+
+
+@dataclass(frozen=True)
+class TargetSpec:
+    key: str
+    noun: str
+    label: str
+    appid: str
+    dir_name: str
+    exe_name: str
+    dir_flag: str
+
+
+TARGETS = {
+    GAME: TargetSpec(
+        key=GAME,
+        noun="game",
+        label="Assetto Corsa EVO",
+        appid=APPID,
+        dir_name=GAME_DIR_NAME,
+        exe_name=EXE_NAME,
+        dir_flag="--game-dir",
+    ),
+    SERVER: TargetSpec(
+        key=SERVER,
+        noun="dedicated server",
+        label="Assetto Corsa EVO Dedicated Server",
+        appid=SERVER_APPID,
+        dir_name=SERVER_DIR_NAME,
+        exe_name=SERVER_EXE_NAME,
+        dir_flag="--server-dir",
+    ),
+}
 
 
 class TargetError(Exception):
     pass
+
+
+def target_spec(target: str | None = None) -> TargetSpec:
+    key = target or GAME
+    try:
+        return TARGETS[key]
+    except KeyError:
+        raise TargetError(f"unknown target {target!r}") from None
+
+
+def target_for_exe(exe_name: str | None) -> str:
+    """Which install a recipe targets, inferred from its executable name."""
+    folded = (exe_name or EXE_NAME).casefold()
+    for key, spec in TARGETS.items():
+        if spec.exe_name.casefold() == folded:
+            return key
+    return GAME
 
 
 def _steam_root() -> pathlib.Path | None:
@@ -59,15 +118,24 @@ def library_folders(root: pathlib.Path) -> list[pathlib.Path]:
     return libs
 
 
-def find_game_dir() -> pathlib.Path | None:
+def find_install_dir(target: str = GAME) -> pathlib.Path | None:
+    spec = target_spec(target)
     root = _steam_root()
     if root is None:
         return None
     for lib in library_folders(root):
-        candidate = lib / "steamapps" / "common" / GAME_DIR_NAME
-        if (candidate / EXE_NAME).is_file():
+        candidate = lib / "steamapps" / "common" / spec.dir_name
+        if (candidate / spec.exe_name).is_file():
             return candidate
     return None
+
+
+def find_game_dir() -> pathlib.Path | None:
+    return find_install_dir(GAME)
+
+
+def find_server_dir() -> pathlib.Path | None:
+    return find_install_dir(SERVER)
 
 
 def exe_sha256(path: pathlib.Path) -> str:
@@ -142,6 +210,11 @@ def is_running(exe_name: str = EXE_NAME) -> bool:
         return False
 
 
+def running_targets() -> list[str]:
+    """Target keys whose executable is currently running."""
+    return [key for key in (GAME, SERVER) if is_running(TARGETS[key].exe_name)]
+
+
 def is_admin() -> bool:
     if sys.platform != "win32":
         return os.geteuid() == 0 if hasattr(os, "geteuid") else False
@@ -177,9 +250,22 @@ def image_version(data: bytes) -> str | None:
 
 
 class Install:
-    """One game folder, plus the identity of the executable in it."""
+    """One install folder (game or dedicated server) and its executable."""
 
-    def __init__(self, directory: str | pathlib.Path, exe_name: str = EXE_NAME):
+    def __init__(
+        self,
+        directory: str | pathlib.Path,
+        exe_name: str | None = None,
+        *,
+        target: str | None = None,
+    ):
+        if target is None:
+            target = target_for_exe(exe_name) if exe_name else GAME
+        spec = target_spec(target)
+        if exe_name is None:
+            exe_name = spec.exe_name
+        self.target = spec.key
+        self.appid = spec.appid
         self.directory = pathlib.Path(directory).resolve()
         self.exe_name = exe_name
         self.exe = self.directory / exe_name
@@ -232,7 +318,8 @@ class Install:
         found = None
         try:
             steamapps = self.directory.parents[1]
-            manifest = steamapps / f"appmanifest_{APPID}.acf"
+            appid = getattr(self, "appid", APPID)
+            manifest = steamapps / f"appmanifest_{appid}.acf"
             if manifest.is_file():
                 text = manifest.read_text(encoding="utf-8", errors="replace")
                 match = re.search(r'"buildid"\s+"(\d+)"', text)
@@ -267,7 +354,10 @@ class Install:
         return version
 
     def describe(self) -> dict:
+        spec = target_spec(getattr(self, "target", GAME))
         return {
+            "target": spec.key,
+            "target_label": spec.label,
             "directory": str(self.directory),
             "exe": self.exe_name,
             "size": self.size,
@@ -283,19 +373,25 @@ class Install:
     def path_of(self, relative: str) -> pathlib.Path:
         target = (self.directory / relative).resolve()
         if self.directory not in target.parents and target != self.directory:
-            raise TargetError(f"path escapes the game folder: {relative}")
+            raise TargetError(f"path escapes the install folder: {relative}")
         return target
 
     def resolve(
-        self, directory: str | pathlib.Path | None = None, exe_name: str = EXE_NAME
+        self,
+        directory: str | pathlib.Path | None = None,
+        exe_name: str | None = None,
+        target: str | None = None,
     ) -> "Install":
         """Use an explicit folder if given, otherwise look for the Steam install."""
+        if target is None:
+            target = target_for_exe(exe_name) if exe_name else GAME
+        spec = target_spec(target)
         if directory:
-            return Install(directory, exe_name)
-        found = find_game_dir()
+            return Install(directory, exe_name, target=target)
+        found = find_install_dir(target)
         if found is None:
             raise TargetError(
-                "could not find Assetto Corsa EVO in any Steam library; "
-                "pass --game-dir"
+                f"could not find {spec.label} in any Steam library; "
+                f"pass {spec.dir_flag}"
             )
-        return Install(found, exe_name)
+        return Install(found, exe_name, target=target)

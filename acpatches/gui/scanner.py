@@ -2,6 +2,10 @@
 
 Deliberately free of Qt so it can be tested and reused (a future CLI summary, a
 TUI, CI) without a display or a Qt dependency.
+
+Recipes target either the game or the dedicated server by their `game.exe`.
+Both installs are scanned independently; a recipe whose target is not installed
+stays in the list as an unavailable (greyed out) row.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from dataclasses import dataclass, field
 
 from .. import engine
 from .. import recipe as recipes_mod
+from .. import target as target_mod
 from ..recipe import Recipe, RecipeError
 from ..store import Store
 from ..target import Install, TargetError, is_admin, is_running
@@ -39,8 +44,13 @@ LABELS = {
     KIND_BLOCKED: "Needs another patch",
     KIND_INCOMPATIBLE: "Different game version",
     KIND_UNRESOLVED: "Does not fit this game",
-    KIND_UNAVAILABLE: "No game folder",
+    KIND_UNAVAILABLE: "Unavailable",
     KIND_INVALID: "Invalid recipe",
+}
+
+UNAVAILABLE_DETAIL = {
+    target_mod.GAME: "select or install the game",
+    target_mod.SERVER: "Dedicated server not installed",
 }
 
 
@@ -54,11 +64,14 @@ class PatchRow:
     values: dict = field(default_factory=dict)
     applied_version: str = ""
     applied: bool = False
+    target: str = ""
 
     def __post_init__(self) -> None:
         plan_recipe = getattr(self.plan, "recipe", None)
         if plan_recipe is not None and plan_recipe is not self.recipe:
             self.recipe = plan_recipe
+        if not self.target:
+            self.target = self.recipe.target if self.recipe is not None else target_mod.GAME
 
     @property
     def id(self) -> str:
@@ -71,6 +84,18 @@ class PatchRow:
     @property
     def version(self) -> str:
         return self.recipe.version if self.recipe else "-"
+
+    @property
+    def target_label(self) -> str:
+        return target_mod.target_spec(self.target).label
+
+    @property
+    def target_short(self) -> str:
+        return "Dedicated server" if self.target == target_mod.SERVER else "Game"
+
+    @property
+    def selectable(self) -> bool:
+        return self.kind != KIND_UNAVAILABLE
 
     @property
     def authors(self) -> str:
@@ -122,11 +147,26 @@ class ScanResult:
     rows: list[PatchRow] = field(default_factory=list)
     game_dir: str | None = None
     build: str = ""
+    server_dir: str | None = None
+    server_build: str = ""
     elevated: bool = False
     game_running: bool = False
+    server_running: bool = False
     dropped: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     scanned_at: str = ""
+
+    @property
+    def any_running(self) -> bool:
+        return self.game_running or self.server_running
+
+    def running_labels(self) -> list[str]:
+        names = []
+        if self.game_running:
+            names.append(target_mod.TARGETS[target_mod.GAME].label)
+        if self.server_running:
+            names.append(target_mod.TARGETS[target_mod.SERVER].label)
+        return names
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -140,6 +180,9 @@ def _change_summary(change) -> str:
     if change.kind == "bytes":
         if change.container:
             return "edited inside this file"
+        name = pathlib.Path(change.file or "").name.casefold()
+        if name == target_mod.SERVER_EXE_NAME.casefold():
+            return "small change to the server code"
         if (change.file or "").lower().endswith(".exe"):
             return "small change to the game code"
         return "small change to this file"
@@ -199,10 +242,23 @@ def _patch_dirs(value) -> list[pathlib.Path]:
     return [pathlib.Path(value)]
 
 
+def _seed_cache(cache: dict, install: Install | None) -> None:
+    if install is None:
+        return
+    try:
+        image = install.pe()
+        cache[install.path_of(install.exe_name)] = (image.data, image)
+    except Exception:
+        pass
+
+
 def scan(
     patch_dir: str | pathlib.Path | list[pathlib.Path],
     install: Install | None = None,
     store: Store | None = None,
+    *,
+    server_install: Install | None = None,
+    server_store: Store | None = None,
 ) -> ScanResult:
     dirs = _patch_dirs(patch_dir)
     primary = dirs[0] if dirs else pathlib.Path("patches")
@@ -210,7 +266,8 @@ def scan(
         patch_dir=primary,
         patch_dirs=dirs,
         elevated=is_admin(),
-        game_running=is_running(),
+        game_running=is_running(target_mod.EXE_NAME),
+        server_running=is_running(target_mod.SERVER_EXE_NAME),
         scanned_at=datetime.datetime.now().strftime("%H:%M:%S"),
     )
 
@@ -222,46 +279,78 @@ def scan(
         result.errors.append(str(exc))
         return result
 
-    if install is None:
+    installs: dict[str, Install | None] = {
+        target_mod.GAME: install,
+        target_mod.SERVER: server_install,
+    }
+    stores: dict[str, Store | None] = {
+        target_mod.GAME: store,
+        target_mod.SERVER: server_store,
+    }
+    if install is None and server_install is None:
         for recipe in recipes:
+            target = recipe.target
             result.rows.append(
                 PatchRow(
                     recipe,
                     KIND_UNAVAILABLE,
-                    "select or install the game",
+                    UNAVAILABLE_DETAIL[target],
                     values=dict(recipe.values),
+                    target=target,
                 )
             )
         return result
 
-    result.game_dir = str(install.directory)
-    result.build = install.label()
-    if store is None:
-        store = Store(install.directory)
-    try:
-        state = store.load()
-    except RuntimeError as exc:
-        result.errors.append(str(exc))
-        state = {"patches": {}}
+    if install is not None:
+        result.game_dir = str(install.directory)
+        result.build = install.label()
+    if server_install is not None:
+        result.server_dir = str(server_install.directory)
+        result.server_build = server_install.label()
 
     cache: dict = {}
-    # Seed the cache with the executable the Install already parsed so scans do
-    # not read and parse the 100+ MB file a second time.
-    try:
-        image = install.pe()
-        cache[install.path_of(install.exe_name)] = (image.data, image)
-    except Exception:
-        pass
-    # A game update or another tool can remove a patch from the files. Those
-    # records are stale: drop them and plan the patch fresh instead of leaving
-    # it stuck as unrevertable.
-    state, dropped = engine.reconcile_state(store, state, cache)
-    result.dropped = dropped
+    states: dict[str, dict] = {}
+    for key, target_install in installs.items():
+        if target_install is None:
+            states[key] = {"patches": {}}
+            continue
+        target_store = stores.get(key)
+        if target_store is None:
+            target_store = Store(target_install.directory)
+            stores[key] = target_store
+        try:
+            state = target_store.load()
+        except RuntimeError as exc:
+            result.errors.append(str(exc))
+            state = {"patches": {}}
+        _seed_cache(cache, target_install)
+        # A game/server update or another tool can remove a patch from the
+        # files. Those records are stale: drop them and plan the patch fresh
+        # instead of leaving it stuck as unrevertable.
+        state, dropped = engine.reconcile_state(target_store, state, cache)
+        result.dropped.update(dropped)
+        states[key] = state
+
     for recipe in recipes:
+        target_key = recipe.target
+        target_install = installs.get(target_key)
+        if target_install is None:
+            result.rows.append(
+                PatchRow(
+                    recipe,
+                    KIND_UNAVAILABLE,
+                    UNAVAILABLE_DETAIL.get(target_key, "not installed"),
+                    values=dict(recipe.values),
+                    target=target_key,
+                )
+            )
+            continue
+        target_store = stores[target_key]
+        state = states[target_key]
         entry = state.get("patches", {}).get(recipe.id)
         if recipe.deprecated:
             if entry:
-                plan = engine.plan_recipe(recipe, install, entry, cache)
+                plan = engine.plan_recipe(recipe, target_install, entry, cache)
                 detail = "Tick it and click Revert checked to remove it."
                 result.rows.append(
                     PatchRow(
@@ -273,10 +362,11 @@ def scan(
                         values=_row_values(recipe, entry),
                         applied_version=str(entry.get("version") or ""),
                         applied=True,
+                        target=target_key,
                     )
                 )
                 continue
-            plan = engine.plan_recipe(recipe, install, None, cache)
+            plan = engine.plan_recipe(recipe, target_install, None, cache)
             result.rows.append(
                 PatchRow(
                     recipe,
@@ -285,18 +375,19 @@ def scan(
                     plan,
                     describe_plan(plan, recipe),
                     values=dict(recipe.values),
+                    target=target_key,
                 )
             )
             continue
         if entry:
-            status = engine._status_from_entry(store, recipe.id, entry, cache)
+            status = engine._status_from_entry(target_store, recipe.id, entry, cache)
             kind = KIND_APPLIED if status["status"] == "applied" else KIND_UNRESOLVED
             applied_version = str(entry.get("version") or "")
             if kind == KIND_APPLIED and applied_version and applied_version != recipe.version:
                 kind = KIND_UPDATE
-                plan = engine.plan_update(recipe, install, entry, store, cache)
+                plan = engine.plan_update(recipe, target_install, entry, target_store, cache)
             else:
-                plan = engine.plan_recipe(recipe, install, entry, cache)
+                plan = engine.plan_recipe(recipe, target_install, entry, cache)
             detail = status.get("detail", "")
             if kind == KIND_UPDATE:
                 detail = (
@@ -312,15 +403,22 @@ def scan(
                     values=_row_values(recipe, entry),
                     applied_version=applied_version,
                     applied=kind in (KIND_APPLIED, KIND_UPDATE),
+                    target=target_key,
                 )
             )
             continue
 
         try:
-            plan = engine.plan_recipe(recipe, install, None, cache)
+            plan = engine.plan_recipe(recipe, target_install, None, cache)
         except Exception as exc:  # a bad recipe must not take the list down
             result.rows.append(
-                PatchRow(recipe, KIND_INVALID, str(exc), values=dict(recipe.values))
+                PatchRow(
+                    recipe,
+                    KIND_INVALID,
+                    str(exc),
+                    values=dict(recipe.values),
+                    target=target_key,
+                )
             )
             continue
 
@@ -329,7 +427,7 @@ def scan(
             wrong_version = [e for e in plan.errors if e.startswith("made for game version")]
             if wrong_version:
                 kind = KIND_INCOMPATIBLE
-                detail = f"made for {_version_names(recipe)}, this is {install.label()}"
+                detail = f"made for {_version_names(recipe)}, this is {target_install.label()}"
             elif requires:
                 ids = [e.split("'")[1] for e in requires if "'" in e]
                 kind = KIND_BLOCKED
@@ -338,20 +436,20 @@ def scan(
                 kind = KIND_UNRESOLVED
                 detail = "; ".join(_plain_error(error) for error in plan.errors)
         else:
-            states = {hit.state for hit in plan.hits}
+            states_seen = {hit.state for hit in plan.hits}
             patched_hits = [h for h in plan.hits if h.state == engine.PATCHED]
-            if states == {engine.PATCHED}:
+            if states_seen == {engine.PATCHED}:
                 kind, detail = KIND_EXTERNAL, "already patched by another tool"
             elif patched_hits and all(
                 h.change.kind == "loose" and getattr(h, "preexisting", False)
                 for h in patched_hits
             ):
                 kind, detail = KIND_APPLICABLE, "loose file already present"
-            elif engine.PATCHED in states:
+            elif engine.PATCHED in states_seen:
                 kind, detail = KIND_PARTIAL, "some sites are already patched"
             else:
                 kind, detail = KIND_APPLICABLE, "; ".join(plan.warnings)
-        if recipe.id in dropped:
+        if recipe.id in result.dropped:
             note = "old record cleared"
             detail = f"{note}: {detail}" if detail else note
         result.rows.append(
@@ -362,6 +460,7 @@ def scan(
                 plan,
                 describe_plan(plan, recipe),
                 values=dict(recipe.values),
+                target=target_key,
             )
         )
 
@@ -386,12 +485,22 @@ def _plain_error(error: str) -> str:
     return error
 
 
-def resolve_install(game_dir: str | None) -> Install | None:
+def resolve_install(game_dir: str | None, target: str = target_mod.GAME) -> Install | None:
     from ..pe import PEError
 
     try:
         if game_dir:
-            return Install(game_dir)
-        return Install.__new__(Install).resolve(None)
+            return Install(game_dir, target=target)
+        return Install.__new__(Install).resolve(None, target=target)
     except (TargetError, PEError):
         return None
+
+
+def resolve_installs(
+    game_dir: str | None = None,
+    server_dir: str | None = None,
+) -> dict[str, Install | None]:
+    return {
+        target_mod.GAME: resolve_install(game_dir, target_mod.GAME),
+        target_mod.SERVER: resolve_install(server_dir, target_mod.SERVER),
+    }

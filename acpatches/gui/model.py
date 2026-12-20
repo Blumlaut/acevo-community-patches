@@ -7,10 +7,13 @@ from PySide6.QtGui import QColor
 
 from . import scanner
 
-COLUMNS = ["", "Patch", "Status", "Changes", "Version"]
+COLUMNS = ["", "Patch", "Target", "Status", "Changes", "Version"]
 
 CHECK_COLUMN = 0
-STATUS_COLUMN = 2
+TARGET_COLUMN = 2
+STATUS_COLUMN = 3
+CHANGES_COLUMN = 4
+VERSION_COLUMN = 5
 SORT_ROLE = Qt.UserRole + 1
 ROW_ROLE = Qt.UserRole + 2
 
@@ -26,7 +29,7 @@ class PatchTableModel(QAbstractTableModel):
     def set_rows(self, rows: list[scanner.PatchRow]) -> None:
         self.beginResetModel()
         self._rows = list(rows)
-        present = {row.id for row in self._rows}
+        present = {row.id for row in self._rows if row.selectable}
         self._checked &= present
         self.endResetModel()
 
@@ -35,10 +38,11 @@ class PatchTableModel(QAbstractTableModel):
         return set(self._checked)
 
     def is_checked(self, row: scanner.PatchRow) -> bool:
-        return row.id in self._checked
+        return row.selectable and row.id in self._checked
 
     def set_checked(self, ids) -> None:
-        self._checked = {i for i in ids}
+        unavailable = {row.id for row in self._rows if not row.selectable}
+        self._checked = {i for i in ids if i not in unavailable}
         if self._rows:
             self.dataChanged.emit(
                 self.index(0, CHECK_COLUMN),
@@ -47,6 +51,8 @@ class PatchTableModel(QAbstractTableModel):
             )
 
     def toggle(self, row: scanner.PatchRow) -> None:
+        if not row.selectable:
+            return
         if row.id in self._checked:
             self._checked.discard(row.id)
         else:
@@ -81,7 +87,12 @@ class PatchTableModel(QAbstractTableModel):
 
     def flags(self, index):
         base = Qt.ItemIsEnabled | Qt.ItemIsSelectable
-        if index.isValid() and index.column() == CHECK_COLUMN:
+        if not index.isValid():
+            return base
+        row = self._rows[index.row()]
+        if not row.selectable:
+            return base
+        if index.column() == CHECK_COLUMN:
             return base | Qt.ItemIsUserCheckable
         return base
 
@@ -99,6 +110,8 @@ class PatchTableModel(QAbstractTableModel):
             return False
         if 0 <= index.row() < len(self._rows):
             row = self._rows[index.row()]
+            if not row.selectable:
+                return False
             if state == Qt.CheckState.Checked:
                 self._checked.add(row.id)
             else:
@@ -116,8 +129,11 @@ class PatchTableModel(QAbstractTableModel):
             return None
         row = self._rows[index.row()]
         column = index.column()
+        unavailable = not row.selectable
 
         if role == Qt.CheckStateRole and column == CHECK_COLUMN:
+            if unavailable:
+                return None
             return Qt.Checked if row.id in self._checked else Qt.Unchecked
 
         if role == Qt.DisplayRole:
@@ -125,19 +141,28 @@ class PatchTableModel(QAbstractTableModel):
                 return None
             if column == 1:
                 return row.name
+            if column == TARGET_COLUMN:
+                return row.target_short
             if column == STATUS_COLUMN:
                 return row.label
-            if column == 3:
+            if column == CHANGES_COLUMN:
                 return str(len(row.recipe.all_changes)) if row.recipe else "-"
-            if column == 4:
+            if column == VERSION_COLUMN:
                 return row.version
             return None
 
-        if role == Qt.ForegroundRole and column == STATUS_COLUMN:
-            color = self._colors.get(row.kind)
+        if role == Qt.ForegroundRole:
+            if unavailable:
+                color = self._colors.get(scanner.KIND_UNAVAILABLE)
+            elif column == STATUS_COLUMN:
+                color = self._colors.get(row.kind)
+            else:
+                color = None
             return QColor(color) if color else None
 
         if role == Qt.ToolTipRole:
+            if unavailable:
+                return f"{row.label}: {row.detail} ({row.target_label})"
             if row.detail:
                 return f"{row.label}: {row.detail}"
             return row.label
@@ -145,14 +170,14 @@ class PatchTableModel(QAbstractTableModel):
         if role == SORT_ROLE:
             if column == STATUS_COLUMN:
                 return row.label.casefold()
-            if column == 3:
+            if column == CHANGES_COLUMN:
                 return len(row.recipe.all_changes) if row.recipe else 0
             return str(self.data(index, Qt.DisplayRole) or "").casefold()
 
         if role == ROW_ROLE:
             return row
 
-        if role == Qt.TextAlignmentRole and column in (3,):
+        if role == Qt.TextAlignmentRole and column in (CHANGES_COLUMN,):
             return int(Qt.AlignCenter)
 
         return None
@@ -172,11 +197,13 @@ class PatchTableModel(QAbstractTableModel):
     def _sort_key(row: scanner.PatchRow, column: int):
         if column == STATUS_COLUMN:
             return row.label.casefold()
-        if column == 3:
+        if column == CHANGES_COLUMN:
             return len(row.recipe.all_changes) if row.recipe else 0
         if column == 1:
             return row.name.casefold()
-        if column == 4:
+        if column == TARGET_COLUMN:
+            return row.target_short.casefold()
+        if column == VERSION_COLUMN:
             return row.version.casefold()
         return ""
 
@@ -213,6 +240,8 @@ class FilterProxy(QSortFilterProxyModel):
                 row_data.name,
                 row_data.id,
                 row_data.label,
+                row_data.target_short,
+                row_data.target_label,
                 row_data.targets,
                 row_data.authors,
                 row_data.detail,

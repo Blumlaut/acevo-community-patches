@@ -14,7 +14,7 @@ import re
 import struct
 from dataclasses import dataclass, field
 
-from . import updates
+from . import target as target_mod, updates
 
 SCHEMA = 2
 SUPPORTED_SCHEMAS = (1, 2)
@@ -27,7 +27,7 @@ class RecipeError(Exception):
     pass
 
 
-ENCODINGS = ("float32le", "int32le", "uint32le")
+ENCODINGS = ("float32le", "float64le", "int32le", "uint32le")
 _PARAM_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -43,6 +43,8 @@ def encode_value(value, encoding: str, where: str) -> bytes:
     try:
         if encoding == "float32le":
             return struct.pack("<f", float(value))
+        if encoding == "float64le":
+            return struct.pack("<d", float(value))
         if encoding == "int32le":
             return struct.pack("<i", int(value))
         if encoding == "uint32le":
@@ -188,6 +190,15 @@ class Recipe:
     @property
     def deprecated(self) -> bool:
         return self.state == "deprecated"
+
+    @property
+    def target(self) -> str:
+        """Which install this recipe patches: the game or the dedicated server."""
+        return target_mod.target_for_exe(self.game.exe)
+
+    @property
+    def target_label(self) -> str:
+        return target_mod.target_spec(self.target).label
 
     @property
     def preview_path(self) -> pathlib.Path | None:
@@ -433,10 +444,14 @@ def _patch(raw, where: str, parameters: dict[str, Parameter]) -> tuple[bytes, li
         encoding = item.get("as", "float32le")
         if encoding not in ENCODINGS:
             raise RecipeError(f"{at}.as: expected one of {', '.join(ENCODINGS)}")
-        if parameter.type == "integer" and encoding == "float32le":
-            raise RecipeError(f"{at}.as: an integer parameter cannot use float32le")
-        if parameter.type == "float" and encoding != "float32le":
-            raise RecipeError(f"{at}.as: a float parameter must use float32le")
+        if parameter.type == "integer" and encoding in ("float32le", "float64le"):
+            raise RecipeError(
+                f"{at}.as: an integer parameter cannot use {encoding}"
+            )
+        if parameter.type == "float" and encoding not in ("float32le", "float64le"):
+            raise RecipeError(
+                f"{at}.as: a float parameter must use float32le or float64le"
+            )
         segments.append(ValueSlot(pid, encoding))
         used_parameter = True
     if not used_parameter:

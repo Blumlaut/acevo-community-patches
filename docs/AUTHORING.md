@@ -33,7 +33,8 @@ Rename the folder to the patch `id`. Keep the two identical; the app rejects dup
 You need a rough idea of what the game does before you can patch it. Useful tools:
 
 ```bash
-acpatches game                        # detected version and build identifiers
+acpatches game                        # detected game version and build identifiers
+acpatches game --target server        # dedicated server version and build identifiers
 acpatches pkg list --filter eifel     # list files inside content.kspkg
 acpatches pkg extract "content\\...\\thing.mesh" --out thing.bin
 acpatches plan <patch>                # where would this patch land, does it still match
@@ -193,6 +194,13 @@ The game ships no version number in the usual Windows sense, but it does carry i
 `compatibility` is either `"generic"` or a list of identifiers; `acpatches game` prints the
 ones your install has. A patch applies only when one of them matches — otherwise it is
 shown as *Different game version* and refused.
+
+Patches target the game by default (`"exe": "AssettoCorsaEVO.exe"`, or omit `exe`). To
+write a dedicated server patch, set `"exe": "AssettoCorsaEVOServer.exe"` and point its
+changes at files in the dedicated server folder. Use `acpatches --target server game`
+(and `acpatches --target server plan ...` or `acpatches --server-dir <path> apply ...`)
+to inspect and test it; the dedicated server has its own Steam manifest and content archive. Existing
+recipes need no changes and stay game patches.
 
 - Use `version:` or `steam:` when the patch depends on specific code or content.
 - Use `"generic"` only when the patch is anchored on something you are confident is

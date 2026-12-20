@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__, engine, library, presets, updates
+from .. import target as target_mod
 from ..recipe import RecipeError
 from ..store import Store
 from . import scanner
@@ -184,6 +185,9 @@ class PreviewLabel(QLabel):
         )
 
 
+_AUTO = object()
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -196,6 +200,8 @@ class MainWindow(QMainWindow):
         library_dir: pathlib.Path | None = None,
         bundled_dir: pathlib.Path | None = None,
         state_path: pathlib.Path | None = None,
+        server_dir: str | None = None,
+        server_install=_AUTO,
     ):
         super().__init__()
         self.setWindowTitle("AC Evo Community Patches")
@@ -217,11 +223,18 @@ class MainWindow(QMainWindow):
         self._pending_rescan = False
         self._pending_notice = ""
         self.game_dir = game_dir or self.settings.value("game_dir", "", type=str) or None
+        self.server_dir = (
+            server_dir or self.settings.value("server_dir", "", type=str) or None
+        )
         self.theme_colors = theme or {}
         self.result = scanner.ScanResult(
             patch_dir=self.patch_dir, patch_dirs=self.patch_dirs
         )
         self._injected_install = install
+        self._auto_server_install = server_install is _AUTO
+        self._injected_server_install = (
+            None if server_install is _AUTO else server_install
+        )
         self.pool = QThreadPool.globalInstance()
         self._busy = False
         self._update_box: QMessageBox | None = None
@@ -281,10 +294,11 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(0, QHeaderView.Fixed)
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.Fixed)
-        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.Fixed)
+        header.setSectionResizeMode(5, QHeaderView.ResizeToContents)
         self.table.setColumnWidth(0, 28)
-        self.table.setColumnWidth(3, 78)
+        self.table.setColumnWidth(4, 78)
         self.table.selectionModel().selectionChanged.connect(self._on_selection)
         self.model.dataChanged.connect(lambda *_: self._update_actions())
 
@@ -410,6 +424,9 @@ class MainWindow(QMainWindow):
         choose = QAction("Choose game folder\u2026", self)
         choose.triggered.connect(self._choose_game_dir)
         menu.addAction(choose)
+        choose_server = QAction("Choose dedicated server folder\u2026", self)
+        choose_server.triggered.connect(self._choose_server_dir)
+        menu.addAction(choose_server)
         menu.addAction(self.action_folder)
         menu.addSeparator()
         quit_action = QAction("Exit", self)
@@ -483,10 +500,24 @@ class MainWindow(QMainWindow):
             self.statusBar().clearMessage()
         self._update_actions()
 
-    def _install(self):
+    def _install_for(self, target: str):
+        if target == target_mod.SERVER:
+            if self._auto_server_install:
+                return scanner.resolve_install(self.server_dir, target=target)
+            return self._injected_server_install
         if self._injected_install is not None:
             return self._injected_install
-        return scanner.resolve_install(self.game_dir)
+        return scanner.resolve_install(self.game_dir, target=target_mod.GAME)
+
+    def _installs(self) -> dict:
+        return {
+            target_mod.GAME: self._install_for(target_mod.GAME),
+            target_mod.SERVER: self._install_for(target_mod.SERVER),
+        }
+
+    def _install(self):
+        """The game install (kept for callers that only know about the game)."""
+        return self._install_for(target_mod.GAME)
 
     def _store(self, install) -> Store:
         return Store(install.directory)
@@ -506,10 +537,18 @@ class MainWindow(QMainWindow):
         patch_dirs = list(self.patch_dirs)
 
         def work():
-            # Resolving the install reads the executable, so keep it off the UI
-            # thread along with the scan itself.
-            install = self._install()
-            return scanner.scan(patch_dirs, install, self._store(install) if install else None)
+            # Resolving the installs reads both executables, so keep it off the
+            # UI thread along with the scan itself.
+            installs = self._installs()
+            game = installs[target_mod.GAME]
+            server = installs[target_mod.SERVER]
+            return scanner.scan(
+                patch_dirs,
+                game,
+                self._store(game) if game else None,
+                server_install=server,
+                server_store=self._store(server) if server else None,
+            )
 
         task = Task(work)
         task.signals.finished.connect(self._on_scan)
@@ -567,6 +606,7 @@ class MainWindow(QMainWindow):
             (scanner.KIND_INCOMPATIBLE, "for another game version"),
             (scanner.KIND_BLOCKED, "need another patch"),
             (scanner.KIND_INVALID, "invalid recipe"),
+            (scanner.KIND_UNAVAILABLE, "unavailable"),
         ):
             if counts.get(kind):
                 parts.append(f"{counts[kind]} {label}")
@@ -576,19 +616,32 @@ class MainWindow(QMainWindow):
             text += ": " + ", ".join(parts)
         if self.result.build:
             text += f"  ·  game {self.result.build}"
+        if self.result.server_build:
+            text += f"  ·  server {self.result.server_build}"
         self.summary.setText(text)
         self.elevation.setText("administrator" if self.result.elevated else "")
 
     def _update_banner(self) -> None:
-        if self.result.game_running:
+        running = self.result.running_labels()
+        if running:
+            verb = "are" if len(running) > 1 else "is"
             self.banner.setText(
-                "Assetto Corsa EVO is running. Close the game before applying or reverting."
+                " and ".join(running)
+                + f" {verb} running. Close it before applying or reverting."
             )
             self.banner.setVisible(True)
             self.banner_action.setVisible(False)
             return
-        if not self.result.game_dir and self.game_dir is None:
-            self.banner.setText("No game folder found. Use File → Choose game folder…")
+        if (
+            not self.result.game_dir
+            and self.game_dir is None
+            and not self.result.server_dir
+            and self.server_dir is None
+        ):
+            self.banner.setText(
+                "No game or dedicated server folder found. "
+                "Use File → Choose game folder…"
+            )
             self.banner.setVisible(True)
             self.banner_action.setVisible(False)
             return
@@ -649,7 +702,7 @@ class MainWindow(QMainWindow):
 
     def _update_actions(self) -> None:
         rows = self._checked_rows()
-        can_write = is_elevated() and not self.result.game_running
+        can_write = is_elevated() and not self.result.any_running
         apply_ready = any(row.actionable for row in rows)
         update_ready = any(self._row_update_needed(row) for row in rows)
         revert_ready = any(row.revertible for row in rows)
@@ -682,9 +735,10 @@ class MainWindow(QMainWindow):
         self.action_apply.setText(label)
         self.apply_button.setText(label)
 
+        running = self.result.running_labels()
         reason = (
-            "Close Assetto Corsa EVO first"
-            if self.result.game_running
+            "Close " + " and ".join(running) + " first"
+            if running
             else "Run as administrator to change game files"
         )
         if not rows:
@@ -760,7 +814,8 @@ class MainWindow(QMainWindow):
             f"<h2 style='margin:0 0 4px 0'>{html.escape(recipe.name)}</h2>",
             f"<p style='margin:0 0 10px 0;color:#8a8f98'>"
             f"{html.escape(recipe.id)} · v{html.escape(recipe.version)}"
-            f"{(' · ' + html.escape(', '.join(recipe.authors))) if recipe.authors else ''}</p>",
+            f"{(' · ' + html.escape(', '.join(recipe.authors))) if recipe.authors else ''}"
+            f" · {html.escape(row.target_label)}</p>",
             f"<p style='margin:0 0 10px 0'><b>{html.escape(row.label)}</b>"
             f"{(': ' + html.escape(row.detail)) if row.detail else ''}</p>",
         ]
@@ -1022,9 +1077,14 @@ class MainWindow(QMainWindow):
             return False
         saved = self._presets[name]
         rows_by_id = {row.id: row for row in self.model._rows}
-        present = {patch_id for patch_id in saved if patch_id in rows_by_id}
-        missing = sorted(patch_id for patch_id in saved if patch_id not in rows_by_id)
+        available_ids = {
+            patch_id for patch_id, row in rows_by_id.items() if row.selectable
+        }
+        present = {patch_id for patch_id in saved if patch_id in available_ids}
+        missing = sorted(patch_id for patch_id in saved if patch_id not in available_ids)
         for patch_id, saved_values in saved.items():
+            if patch_id not in present:
+                continue
             row = rows_by_id.get(patch_id)
             if row is None or row.recipe is None:
                 continue
@@ -1124,51 +1184,72 @@ class MainWindow(QMainWindow):
     def _apply_checked(self, apply_rows: list[scanner.PatchRow], update_rows: list[scanner.PatchRow]) -> None:
         if not apply_rows and not update_rows:
             return
-        install = self._install()
-        if install is None:
-            QMessageBox.warning(self, "No game folder", "Choose the game folder first.")
+        grouped: dict[str, dict[str, list[scanner.PatchRow]]] = {}
+        for row in apply_rows:
+            grouped.setdefault(row.target, {"apply": [], "update": []})["apply"].append(row)
+        for row in update_rows:
+            grouped.setdefault(row.target, {"apply": [], "update": []})["update"].append(row)
+        installs = self._installs()
+        missing = [target for target in grouped if installs.get(target) is None]
+        if missing:
+            names = ", ".join(target_mod.target_spec(item).noun for item in missing)
+            QMessageBox.warning(
+                self,
+                "No install folder",
+                f"Choose the {names} folder first.",
+            )
             return
-        notes = [
-            f"Game folder: {install.directory}",
-            "Your game files are backed up automatically, so this can be undone.",
-            "Close Assetto Corsa EVO before continuing.",
-        ]
+        notes = []
+        for target in grouped:
+            spec = target_mod.target_spec(target)
+            notes.append(f"{spec.label} folder: {installs[target].directory}")
+        notes.append("Your files are backed up automatically, so this can be undone.")
+        notes.append("Close the game and dedicated server before continuing.")
         if update_rows:
             notes.append(
                 "Applied patches with new versions or options are updated without "
                 "changing the original backup."
             )
-        apply_recipes = []
-        for row in apply_rows:
-            recipe = self._recipe_with_values(row)
-            summary = self._parameter_summary(recipe)
-            if summary:
-                notes.append(f"{recipe.name}: {summary}")
-            apply_recipes.append(recipe)
-        update_recipes = []
-        for row in update_rows:
-            recipe = self._recipe_with_values(row)
-            summary = self._parameter_summary(recipe)
-            notes.append(
-                f"{recipe.name}: update to v{recipe.version}"
-                + (f" ({summary})" if summary else "")
-            )
-            update_recipes.append(recipe)
+        recipes_by_target: dict[str, dict[str, list]] = {}
+        for target, group in grouped.items():
+            apply_recipes = []
+            for row in group["apply"]:
+                recipe = self._recipe_with_values(row)
+                summary = self._parameter_summary(recipe)
+                if summary:
+                    notes.append(f"{recipe.name}: {summary}")
+                apply_recipes.append(recipe)
+            update_recipes = []
+            for row in group["update"]:
+                recipe = self._recipe_with_values(row)
+                summary = self._parameter_summary(recipe)
+                notes.append(
+                    f"{recipe.name}: update to v{recipe.version}"
+                    + (f" ({summary})" if summary else "")
+                )
+                update_recipes.append(recipe)
+            recipes_by_target[target] = {
+                "apply": apply_recipes,
+                "update": update_recipes,
+            }
 
         verb = "Update" if not apply_rows else "Apply"
         if not self._confirm(apply_rows + update_rows, verb, notes):
             return
 
-        store = self._store(install)
         self._set_busy(True, "Updating…" if not apply_rows else "Applying…")
 
         def work():
             results = []
-            if apply_recipes:
-                plans = engine.plan_set(apply_recipes, install, store.load())
-                results.extend(engine.apply_plans(plans, store))
-            for recipe in update_recipes:
-                results.append(engine.update_patch(store, recipe, install=install))
+            for target in grouped:
+                install = installs[target]
+                store = self._store(install)
+                recipes = recipes_by_target[target]
+                if recipes["apply"]:
+                    plans = engine.plan_set(recipes["apply"], install, store.load())
+                    results.extend(engine.apply_plans(plans, store))
+                for recipe in recipes["update"]:
+                    results.append(engine.update_patch(store, recipe, install=install))
             return results
 
         task = Task(work)
@@ -1208,19 +1289,42 @@ class MainWindow(QMainWindow):
     def _revert_rows(self, rows: list[scanner.PatchRow]) -> None:
         if not rows:
             return
-        install = self._install()
-        if install is None:
+        grouped: dict[str, list[scanner.PatchRow]] = {}
+        for row in rows:
+            grouped.setdefault(row.target, []).append(row)
+        installs = self._installs()
+        missing = [target for target in grouped if installs.get(target) is None]
+        if missing:
+            names = ", ".join(target_mod.target_spec(item).noun for item in missing)
+            QMessageBox.warning(
+                self,
+                "No install folder",
+                f"Choose the {names} folder first.",
+            )
             return
-        notes = [f"Game folder: {install.directory}", "Close Assetto Corsa EVO first."]
+        notes = []
+        for target in grouped:
+            spec = target_mod.target_spec(target)
+            notes.append(f"{spec.label} folder: {installs[target].directory}")
+        notes.append("Close the game and dedicated server first.")
         if not self._confirm(rows, "Revert", notes):
             return
 
-        store = self._store(install)
-        ids = [row.id for row in rows]
+        ids_by_target = {
+            target: [row.id for row in grouped[target]] for target in grouped
+        }
         self._set_busy(True, "Reverting…")
 
         def work():
-            return [engine.revert_patch(store, patch_id) for patch_id in ids]
+            results = []
+            for target in grouped:
+                install = installs[target]
+                store = self._store(install)
+                results.extend(
+                    engine.revert_patch(store, patch_id)
+                    for patch_id in ids_by_target[target]
+                )
+            return results
 
         task = Task(work)
         task.signals.finished.connect(self._on_reverted)
@@ -1396,6 +1500,16 @@ class MainWindow(QMainWindow):
         self.settings.setValue("game_dir", chosen)
         self.refresh()
 
+    def _choose_server_dir(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Select the Assetto Corsa EVO Dedicated Server folder"
+        )
+        if not chosen:
+            return
+        self.server_dir = chosen
+        self.settings.setValue("server_dir", chosen)
+        self.refresh()
+
     def _elevate(self) -> None:
         args: list[str] = []
         # The default catalog is rebuilt from the same paths when the app starts.
@@ -1404,6 +1518,8 @@ class MainWindow(QMainWindow):
                 args += ["--patch-dir", str(directory)]
         if self.game_dir:
             args += ["--game-dir", self.game_dir]
+        if self.server_dir:
+            args += ["--server-dir", self.server_dir]
         if relaunch_elevated(args):
             self.close()
         else:
@@ -1420,7 +1536,7 @@ class MainWindow(QMainWindow):
         box.setText(
             "<b>AC Evo Community Patches</b><br>"
             f"Version {__version__}<br><br>"
-            "Patches for Assetto Corsa EVO.<br>"
+            "Patches for Assetto Corsa EVO and its dedicated server.<br>"
             "Apply what you choose, and undo it whenever you like.<br>"
             "Steam can also restore the original files at any time.<br><br>"
             f"<a href='{url}'>{url}</a>"

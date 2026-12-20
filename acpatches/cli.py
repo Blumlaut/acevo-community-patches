@@ -11,10 +11,10 @@ import json
 import pathlib
 import sys
 
-from . import engine, kspkg, recipe as recipes_mod, verify as verify_mod
+from . import engine, kspkg, recipe as recipes_mod, target as target_mod, verify as verify_mod
 from .recipe import Recipe, RecipeError
 from .store import Store
-from .target import Install, TargetError, is_admin, is_running
+from .target import Install, TargetError, is_admin
 
 DEFAULT_PATCH_DIR = "patches"
 
@@ -117,14 +117,53 @@ def _emit(args, payload) -> None:
 # ---------------------------------------------------------------------------
 
 
-def cmd_list(args, install: Install | None) -> int:
+def _group_by_target(recipes: list[Recipe]) -> dict[str, list[Recipe]]:
+    grouped: dict[str, list[Recipe]] = {}
+    for recipe in recipes:
+        grouped.setdefault(recipe.target, []).append(recipe)
+    return grouped
+
+
+def _resolve_targets(
+    args, installs: dict[str, Install | None], target_keys
+) -> dict[str, Install]:
+    """Require an install folder for every target in target_keys."""
+    found: dict[str, Install] = {}
+    for key in target_keys:
+        install = installs.get(key)
+        if install is None:
+            spec = target_mod.target_spec(key)
+            raise TargetError(f"no {spec.noun} folder found; pass {spec.dir_flag}")
+        found[key] = install
+    return found
+
+
+def _store_state(install: Install | None, cache: dict | None = None):
+    if install is None:
+        return None, {"patches": {}}
+    store = Store(install.directory)
+    state, _ = engine.reconcile_state(store, cache=cache)
+    return store, state
+
+
+def cmd_list(args, installs: dict[str, Install | None]) -> int:
     available = load_all(args.patch_dir)
-    store = Store(install.directory) if install else None
-    state = engine.reconcile_state(store)[0] if store else {"patches": {}}
+    cache: dict = {}
+    game_store, game_state = _store_state(installs.get(target_mod.GAME), cache=cache)
+    server_store, server_state = _store_state(installs.get(target_mod.SERVER), cache=cache)
+    stores = {target_mod.GAME: game_store, target_mod.SERVER: server_store}
+    states = {target_mod.GAME: game_state, target_mod.SERVER: server_state}
     rows = []
+    payload = []
     for recipe in available:
+        key = recipe.target
+        install = installs.get(key)
+        store = stores.get(key)
+        state = states.get(key, {"patches": {}})
         entry = state["patches"].get(recipe.id)
-        if recipe.deprecated:
+        if install is None:
+            status = "unavailable"
+        elif recipe.deprecated:
             if entry:
                 base = engine._status_from_entry(store, recipe.id, entry)["status"]
                 status = "deprecated" if base == "applied" else f"deprecated ({base})"
@@ -132,7 +171,7 @@ def cmd_list(args, install: Install | None) -> int:
                 status = "deprecated"
         elif entry:
             status = engine._status_from_entry(store, recipe.id, entry)["status"]
-        elif args.check and install is not None:
+        elif args.check:
             # Accurate state for patches we did not apply (e.g. another tool
             # patched the file). Reads each target file once per patch.
             plan = engine.plan_recipe(recipe, install)
@@ -140,32 +179,28 @@ def cmd_list(args, install: Install | None) -> int:
         else:
             status = "not applied"
         targets = ", ".join(sorted({c.file for c in recipe.all_changes}))
-        rows.append([recipe.id, recipe.version, status, targets])
-    if args.json:
-        print(
-            json.dumps(
-                [
-                    {
-                        "id": r.id,
-                        "version": r.version,
-                        "status": row[2],
-                        "state": r.state,
-                        "deprecated": r.deprecated,
-                        "targets": row[3],
-                        "name": r.name,
-                        "description": r.description,
-                    }
-                    for r, row in zip(available, rows)
-                ],
-                indent=2,
-            )
+        rows.append([recipe.id, key, recipe.version, status, targets])
+        payload.append(
+            {
+                "id": recipe.id,
+                "target": key,
+                "version": recipe.version,
+                "status": status,
+                "state": recipe.state,
+                "deprecated": recipe.deprecated,
+                "targets": targets,
+                "name": recipe.name,
+                "description": recipe.description,
+            }
         )
+    if args.json:
+        print(json.dumps(payload, indent=2))
     else:
-        print(_table(rows, ["id", "version", "status", "targets"]))
+        print(_table(rows, ["id", "target", "version", "status", "targets"]))
     return 0
 
 
-def cmd_validate(args, install: Install | None) -> int:
+def cmd_validate(args, installs: dict[str, Install | None]) -> int:
     targets = (
         [recipes_mod.load_recipe(t) for t in args.targets]
         if args.targets
@@ -204,45 +239,64 @@ def cmd_validate(args, install: Install | None) -> int:
     return 0 if failures == 0 else 0 if not args.strict else 1
 
 
-def cmd_plan(args, install: Install | None) -> int:
-    if install is None:
-        raise TargetError("planning needs a game folder (pass --game-dir)")
+def cmd_plan(args, installs: dict[str, Install | None]) -> int:
     selection = load_selection(args.targets, args.patch_dir)
     selection = apply_overrides(selection, args.set)
-    store = Store(install.directory)
-    state, _ = engine.reconcile_state(store)
-    plans = engine.plan_set(selection, install, state)
-
+    grouped = _group_by_target(selection)
+    wanted = {args.target} if args.target else set(grouped)
+    if args.target and not wanted <= set(grouped):
+        spec = target_mod.target_spec(args.target)
+        raise RecipeError(f"no {spec.noun} patch selected")
+    required = _resolve_targets(args, installs, wanted)
+    cache: dict = {}
     rows = []
     exit_code = 0
-    for plan in plans:
-        detail = "; ".join(plan.errors + plan.warnings)
-        rows.append(
-            [
-                plan.recipe.id,
-                plan.describe_state(),
-                "refused" if plan.errors else ("warn" if plan.warnings else "ok"),
-                detail,
-            ]
-        )
-        if plan.errors:
-            exit_code = 1
-        for hit in plan.hits:
-            where = f"0x{hit.offset:x}" if hit.offset is not None else "-"
-            rows.append(["", f"  {pathlib.Path(hit.change.file).name} {where}", hit.state, ""])
-    _emit(args, _table(rows, ["patch", "resolves", "verdict", "detail"]))
+    for key in sorted(grouped):
+        if args.target and key != args.target:
+            continue
+        install = required[key]
+        store = Store(install.directory)
+        state, _ = engine.reconcile_state(store, cache=cache)
+        plans = engine.plan_set(grouped[key], install, state)
+        for plan in plans:
+            detail = "; ".join(plan.errors + plan.warnings)
+            rows.append(
+                [
+                    plan.recipe.id,
+                    key,
+                    plan.describe_state(),
+                    "refused" if plan.errors else ("warn" if plan.warnings else "ok"),
+                    detail,
+                ]
+            )
+            if plan.errors:
+                exit_code = 1
+            for hit in plan.hits:
+                where = f"0x{hit.offset:x}" if hit.offset is not None else "-"
+                rows.append(
+                    ["", "", f"  {pathlib.Path(hit.change.file).name} {where}", hit.state, ""]
+                )
+    _emit(args, _table(rows, ["patch", "target", "resolves", "verdict", "detail"]))
     return exit_code
 
 
-def cmd_apply(args, install: Install | None) -> int:
-    if install is None:
-        raise TargetError("applying needs a game folder (pass --game-dir)")
+def cmd_apply(args, installs: dict[str, Install | None]) -> int:
     selection = load_selection(args.targets, args.patch_dir)
     selection = apply_overrides(selection, args.set)
-    store = Store(install.directory)
-    state, _ = engine.reconcile_state(store)
-    plans = engine.plan_set(selection, install, state)
-    results = engine.apply_plans(plans, store, dry_run=args.dry_run)
+    grouped = _group_by_target(selection)
+    if args.target:
+        spec = target_mod.target_spec(args.target)
+        if args.target not in grouped:
+            raise RecipeError(f"no {spec.noun} patch selected")
+        grouped = {args.target: grouped[args.target]}
+    required = _resolve_targets(args, installs, grouped)
+    results = []
+    for key in sorted(grouped):
+        install = required[key]
+        store = Store(install.directory)
+        state, _ = engine.reconcile_state(store)
+        plans = engine.plan_set(grouped[key], install, state)
+        results.extend(engine.apply_plans(plans, store, dry_run=args.dry_run))
     rows = [[r["id"], r["status"], r["detail"]] for r in results]
     _emit(args, _table(rows, ["patch", "result", "detail"]) if not args.json else results)
     if any(r["status"] in ("failed", "refused") for r in results):
@@ -250,16 +304,24 @@ def cmd_apply(args, install: Install | None) -> int:
     return 0
 
 
-def cmd_update(args, install: Install | None) -> int:
-    if install is None:
-        raise TargetError("updating needs a game folder (pass --game-dir)")
+def cmd_update(args, installs: dict[str, Install | None]) -> int:
     selection = load_selection(args.targets, args.patch_dir)
     selection = apply_overrides(selection, args.set)
-    store = Store(install.directory)
-    results = [
-        engine.update_patch(store, recipe, install=install, dry_run=args.dry_run)
-        for recipe in selection
-    ]
+    grouped = _group_by_target(selection)
+    if args.target:
+        spec = target_mod.target_spec(args.target)
+        if args.target not in grouped:
+            raise RecipeError(f"no {spec.noun} patch selected")
+        grouped = {args.target: grouped[args.target]}
+    required = _resolve_targets(args, installs, grouped)
+    results = []
+    for key in sorted(grouped):
+        install = required[key]
+        store = Store(install.directory)
+        for recipe in grouped[key]:
+            results.append(
+                engine.update_patch(store, recipe, install=install, dry_run=args.dry_run)
+            )
     rows = [[r["id"], r["status"], r["detail"]] for r in results]
     _emit(args, _table(rows, ["patch", "result", "detail"]) if not args.json else results)
     if any(r["status"] in ("failed", "refused") for r in results):
@@ -267,22 +329,44 @@ def cmd_update(args, install: Install | None) -> int:
     return 0
 
 
-def cmd_revert(args, install: Install | None) -> int:
-    if install is None:
-        raise TargetError("reverting needs a game folder (pass --game-dir)")
-    store = Store(install.directory)
-    state = store.load()
+def cmd_revert(args, installs: dict[str, Install | None]) -> int:
+    results = []
     if args.all:
-        ids = sorted(state["patches"])
-        if not ids:
+        targets = [args.target] if args.target else [target_mod.GAME, target_mod.SERVER]
+        available = [key for key in targets if installs.get(key) is not None]
+        if not available:
+            spec = target_mod.target_spec(args.target or target_mod.GAME)
+            raise TargetError(f"no {spec.noun} folder found; pass {spec.dir_flag}")
+        any_applied = False
+        for key in available:
+            install = installs[key]
+            store = Store(install.directory)
+            ids = sorted(store.load().get("patches", {}))
+            if ids:
+                any_applied = True
+            results.extend(
+                engine.revert_patch(store, patch_id, force=args.force, dry_run=args.dry_run)
+                for patch_id in ids
+            )
+        if not any_applied:
             print("nothing is applied")
             return 0
     else:
-        ids = [r.id for r in load_selection(args.targets, args.patch_dir)]
-    results = [
-        engine.revert_patch(store, patch_id, force=args.force, dry_run=args.dry_run)
-        for patch_id in ids
-    ]
+        selection = load_selection(args.targets, args.patch_dir)
+        grouped = _group_by_target(selection)
+        if args.target:
+            spec = target_mod.target_spec(args.target)
+            if args.target not in grouped:
+                raise RecipeError(f"no {spec.noun} patch selected")
+            grouped = {args.target: grouped[args.target]}
+        required = _resolve_targets(args, installs, grouped)
+        for key in sorted(grouped):
+            install = required[key]
+            store = Store(install.directory)
+            results.extend(
+                engine.revert_patch(store, recipe.id, force=args.force, dry_run=args.dry_run)
+                for recipe in grouped[key]
+            )
     rows = [[r["id"], r["status"], r["detail"]] for r in results]
     _emit(args, _table(rows, ["patch", "result", "detail"]) if not args.json else results)
     if any(r["status"] in ("failed", "refused") for r in results):
@@ -290,23 +374,54 @@ def cmd_revert(args, install: Install | None) -> int:
     return 0
 
 
-def cmd_status(args, install: Install | None) -> int:
-    if install is not None:
-        store = Store(install.directory)
-        selection = (
-            load_selection(args.targets, args.patch_dir) if args.targets else None
-        )
-        rows = [[r["id"], r["status"], r["detail"]] for r in engine.status(store, selection)]
-        if not rows:
-            rows = [["-", "nothing applied", "no patch has been applied to this install by this tool"]]
+def cmd_status(args, installs: dict[str, Install | None]) -> int:
+    rows = []
+    if args.targets:
+        selection = load_selection(args.targets, args.patch_dir)
+        grouped = _group_by_target(selection)
+        if args.target:
+            spec = target_mod.target_spec(args.target)
+            if args.target not in grouped:
+                raise RecipeError(f"no {spec.noun} patch selected")
+            grouped = {args.target: grouped[args.target]}
+        for key in sorted(grouped):
+            install = installs.get(key)
+            if install is None:
+                rows.append(["-", key, "unavailable", f"no {target_mod.target_spec(key).noun} folder"])
+                continue
+            store = Store(install.directory)
+            for item in engine.status(store, grouped[key]):
+                rows.append([item["id"], key, item["status"], item["detail"]])
     else:
-        rows = [["-", "no game folder", "pass --game-dir"]]
-    _emit(args, _table(rows, ["patch", "status", "detail"]) if not args.json else rows)
+        targets = [args.target] if args.target else [target_mod.GAME, target_mod.SERVER]
+        for key in targets:
+            install = installs.get(key)
+            if install is None:
+                continue
+            store = Store(install.directory)
+            for item in engine.status(store):
+                rows.append([item["id"], key, item["status"], item["detail"]])
+        if not rows:
+            spec = target_mod.target_spec(args.target or target_mod.GAME)
+            if installs.get(args.target or target_mod.GAME) is None:
+                rows = [["-", args.target or target_mod.GAME, "no folder", f"pass {spec.dir_flag}"]]
+            else:
+                rows = [
+                    [
+                        "-",
+                        args.target or target_mod.GAME,
+                        "nothing applied",
+                        "no patch has been applied to this install by this tool",
+                    ]
+                ]
+    _emit(args, _table(rows, ["patch", "target", "status", "detail"]) if not args.json else rows)
     return 0
 
 
-def cmd_pkg(args, install: Install | None) -> int:
+def cmd_pkg(args, installs: dict[str, Install | None]) -> int:
     """Inspect a package: what is in it, and what a single entry contains."""
+    key = args.target or target_mod.GAME
+    install = installs.get(key)
     if install is not None:
         package = install.path_of(args.package)
     else:
@@ -370,14 +485,18 @@ def pretty_identifier(name: str) -> str:
     return name
 
 
-def cmd_game(args, install: Install | None) -> int:
+def cmd_game(args, installs: dict[str, Install | None]) -> int:
+    key = args.target or target_mod.GAME
+    install = installs.get(key)
     if install is None:
-        raise TargetError("no game folder found; pass --game-dir")
+        spec = target_mod.target_spec(key)
+        raise TargetError(f"no {spec.noun} folder found; pass {spec.dir_flag}")
     info = install.describe()
     if args.json:
         print(json.dumps(info, indent=2))
         return 0
     rows = [
+        ["target", info.get("target_label", key)],
         ["folder", info["directory"]],
         ["version", install.version() or "(not found)"],
         ["steam build", install.steam_buildid() or "(no manifest)"],
@@ -392,13 +511,14 @@ def cmd_game(args, install: Install | None) -> int:
     return 0
 
 
-def cmd_info(args, install: Install | None) -> int:
+def cmd_info(args, installs: dict[str, Install | None]) -> int:
     recipe = load_selection([args.targets[0]], args.patch_dir)[0]
     if args.json:
         print(
             json.dumps(
                 {
                     "id": recipe.id,
+                    "target": recipe.target,
                     "name": recipe.name,
                     "version": recipe.version,
                     "state": recipe.state,
@@ -443,6 +563,7 @@ def cmd_info(args, install: Install | None) -> int:
         )
         return 0
     print(f"{recipe.name}  [{recipe.id} v{recipe.version}]")
+    print(f"target: {recipe.target_label}")
     if recipe.deprecated:
         print("state: deprecated (can only be reverted, not applied or updated)")
     if recipe.authors:
@@ -509,7 +630,7 @@ def cmd_info(args, install: Install | None) -> int:
 # ---------------------------------------------------------------------------
 
 
-def cmd_verify_update(args, install: Install | None) -> int:
+def cmd_verify_update(args, installs: dict[str, Install | None]) -> int:
     try:
         checks = verify_mod.verify_update(
             args.patch_dir,
@@ -557,6 +678,16 @@ def build_parser() -> argparse.ArgumentParser:
         description="Apply and revert declarative Assetto Corsa EVO patches.",
     )
     parser.add_argument("--game-dir", help="game folder (default: found via Steam)")
+    parser.add_argument(
+        "--server-dir",
+        help="Assetto Corsa EVO Dedicated Server folder (default: found via Steam)",
+    )
+    parser.add_argument(
+        "--target",
+        choices=[target_mod.GAME, target_mod.SERVER],
+        default=None,
+        help="install to use for commands that are not patch-specific (default: game)",
+    )
     parser.add_argument(
         "--patch-dir", default=DEFAULT_PATCH_DIR, type=pathlib.Path, help="recipe library"
     )
@@ -664,24 +795,24 @@ COMMANDS = {
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
-    install: Install | None = None
-    try:
-        if args.game_dir:
-            install = Install(args.game_dir)
-        else:
-            try:
-                install = Install.__new__(Install).resolve(None)
-            except TargetError:
-                install = None
-    except TargetError as exc:
-        if args.command in ("plan", "apply", "update", "revert"):
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
-        print(f"note: {exc}", file=sys.stderr)
+    installs: dict[str, Install | None] = {}
+    for key, explicit in (
+        (target_mod.GAME, args.game_dir),
+        (target_mod.SERVER, args.server_dir),
+    ):
+        try:
+            if explicit:
+                installs[key] = Install(explicit, target=key)
+            else:
+                installs[key] = Install.__new__(Install).resolve(None, target=key)
+        except TargetError:
+            installs[key] = None
 
-    if args.command in ("apply", "update", "revert") and install is not None:
-        if is_running():
-            print("error: Assetto Corsa EVO is running - close the game first", file=sys.stderr)
+    if args.command in ("apply", "update", "revert"):
+        running = target_mod.running_targets()
+        if running:
+            names = " and ".join(target_mod.TARGETS[key].label for key in running)
+            print(f"error: {names} is running - close it first", file=sys.stderr)
             return 2
         if not is_admin() and not args.dry_run:
             print(
@@ -692,8 +823,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
     try:
-        return COMMANDS[args.command](args, install)
-    except (RecipeError, engine.PatchError, TargetError, verify_mod.VerifyError) as exc:
+        return COMMANDS[args.command](args, installs)
+    except TargetError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2 if args.command in ("plan", "apply", "update", "revert") else 1
+    except (RecipeError, engine.PatchError, verify_mod.VerifyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

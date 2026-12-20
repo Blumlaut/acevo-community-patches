@@ -17,7 +17,7 @@ import datetime
 import hashlib
 import pathlib
 
-from . import kspkg, patterns, pe as pemod
+from . import kspkg, patterns, pe as pemod, target as target_mod
 from .recipe import Change, Recipe
 from .store import Store
 from .target import Install
@@ -1221,7 +1221,11 @@ def update_patch(
             }
         return {"id": recipe.id, "status": "skipped", "detail": "not applied by this tool"}
     if install is None:
-        install = Install(store.game_dir)
+        directory = pathlib.Path(store.game_dir)
+        if (directory / target_mod.SERVER_EXE_NAME).is_file():
+            install = Install(directory, target=target_mod.SERVER)
+        else:
+            install = Install(directory)
     if (
         entry.get("version") == recipe.version
         and dict(entry.get("parameters") or {}) == dict(recipe.values)
@@ -1261,11 +1265,11 @@ def update_patch(
 
 
 def _require_mutation_allowed() -> None:
-    from .target import is_admin, is_running
-
-    if is_running():
-        raise PatchError("Assetto Corsa EVO is running - close the game first")
-    if not is_admin():
+    running = target_mod.running_targets()
+    if running:
+        names = " and ".join(target_mod.TARGETS[key].label for key in running)
+        raise PatchError(f"{names} is running - close it first")
+    if not target_mod.is_admin():
         raise PatchError(
             "the game folder is protected; run this elevated (the patcher will not "
             "write to Program Files unelevated)"
@@ -1576,15 +1580,15 @@ def os_fsync(f) -> None:
 
 
 def install_build(store: Store) -> dict:
-    from . import target
-
-    exe = pathlib.Path(store.game_dir) / target.EXE_NAME
-    if not exe.is_file():
-        return {}
-    return {
-        "size": exe.stat().st_size,
-        "sha256": target.exe_sha256(exe),
-    }
+    for name in (target_mod.EXE_NAME, target_mod.SERVER_EXE_NAME):
+        exe = pathlib.Path(store.game_dir) / name
+        if exe.is_file():
+            return {
+                "exe": name,
+                "size": exe.stat().st_size,
+                "sha256": target_mod.exe_sha256(exe),
+            }
+    return {}
 
 
 def _verify_entry_files(store: Store, entry_files: list[dict]) -> str:

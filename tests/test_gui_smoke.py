@@ -46,6 +46,7 @@ class WindowTests(Base):
             install=self.install,
             autoscan=False,
             preset_path=self.root / "presets.json",
+            server_install=None,
         )
         self.window.resize(1080, 660)
         self.window.show()
@@ -507,6 +508,80 @@ class WindowTests(Base):
         )
         self.app.processEvents()
         self.assertEqual(self.window.model.checked_ids(), set())
+
+    def test_unavailable_server_patch_is_greyed_out_and_cannot_be_ticked(self):
+        import json
+
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        folder = self.lib / "server-patch"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "recipe.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "id": "server-patch",
+                    "name": "Server patch",
+                    "version": "1.0.0",
+                    "game": {"exe": "AssettoCorsaEVOServer.exe"},
+                    "changes": [
+                        {
+                            "kind": "bytes",
+                            "file": "AssettoCorsaEVOServer.exe",
+                            "region": ".text",
+                            "anchors": [scanner_anchor()],
+                            "expect": "48 83 EC",
+                            "patch": "32 C0 C3",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = scanner.scan(
+            self.lib, self.window._install(), None, server_install=None
+        )
+        server_row = next(row for row in result.rows if row.id == "server-patch")
+        self.assertEqual(server_row.kind, scanner.KIND_UNAVAILABLE)
+        self.window.result = result
+        self.window.model.set_rows(result.rows)
+        self.window._apply_filter()
+        self.app.processEvents()
+
+        source_row = next(
+            index
+            for index, row in enumerate(self.window.model._rows)
+            if row.id == "server-patch"
+        )
+        index = self.window.model.index(source_row, 0)
+        flags = self.window.model.flags(index)
+        self.assertFalse(bool(flags & Qt.ItemIsUserCheckable))
+        self.assertIsNone(self.window.model.data(index, Qt.CheckStateRole))
+        color = self.window.model.data(index, Qt.ForegroundRole)
+        self.assertIsNotNone(color)
+        grey = self.theme["status"]["unavailable"]
+        self.assertEqual(color.name(), grey.lower())
+
+        self.assertFalse(
+            self.window.model.setData(index, Qt.Checked, Qt.CheckStateRole)
+        )
+        self.window.model.set_checked({"server-patch"})
+        self.assertEqual(self.window.model.checked_ids(), set())
+        self.window._select_all()
+        self.assertNotIn("server-patch", self.window.model.checked_ids())
+
+        proxy_index = self.window.proxy.mapFromSource(index)
+        cell = self.window.table.visualRect(proxy_index)
+        point = QPoint(cell.left() + 2, cell.center().y())
+        QTest.mouseClick(
+            self.window.table.viewport(), Qt.LeftButton, Qt.NoModifier, point
+        )
+        self.app.processEvents()
+        self.assertNotIn("server-patch", self.window.model.checked_ids())
+
+        self.window._render_details([server_row])
+        self.assertIn("Assetto Corsa EVO Dedicated Server", self.window.details.toPlainText())
 
     def test_incompatible_recipe_is_reported(self):
         path = make_bound_recipe(self.lib)

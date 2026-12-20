@@ -24,7 +24,7 @@ supplies CA roots for network checks and PySide6 is only needed for the app. The
 | `acpatches/engine.py` | resolve, plan, apply, verify, revert, status |
 | `acpatches/store.py` | per-install state file and backups |
 | `acpatches/presets.py` | named saved setups (checked patches + options) |
-| `acpatches/target.py` | Steam library detection, build identity, admin/running checks |
+| `acpatches/target.py` | Steam detection for the game and dedicated server, build identity, admin/running checks |
 | `acpatches/verify.py` | `verify-update`: compare recipes against old and new game executables |
 | `acpatches/cli.py` | command line |
 | `acpatches/gui/` | scanner (Qt-free), table model, window, theme, elevation |
@@ -48,10 +48,11 @@ Design rules worth keeping:
 ## Tests
 
 ```bash
-python -m unittest discover -s tests      # 163 tests, ~15 s
+python -m unittest discover -s tests      # 176 tests, ~15 s
 ```
 
-- `test_core.py` — resolution, ambiguity, guards, conflicts, apply/revert, drift, builds
+- `test_core.py` — resolution, ambiguity, guards, conflicts, apply/revert, drift, builds,
+  game/server target selection and dedicated server install/state handling
 - `test_kspkg.py` — package read/write against synthetic packages; payload replacement;
   whole-file hash equality after revert; read-only checks against the real package
 - `test_library.py` — patch-library sync against synthetic snapshots and a fake opener:
@@ -123,7 +124,8 @@ python -m acpatches.gui       :: same thing from a terminal
 
 `run.bat` keeps the console open if the app exits with an error, so a failure does not
 disappear silently. When it asks for administrator rights it relaunches itself elevated
-from the checkout.
+from the checkout. Use `--server-dir <path>` to point at a dedicated server install
+outside Steam's default location.
 
 ## Running the app without a display
 

@@ -45,6 +45,7 @@ def make_recipe(
     builds: list[str] | None = None,
     compatibility=None,
     target_file: str = "AssettoCorsaEVO.exe",
+    exe: str = "AssettoCorsaEVO.exe",
     version: str = "1.0.0",
 ) -> pathlib.Path:
     change: dict = {
@@ -67,7 +68,7 @@ def make_recipe(
         "id": rid,
         "name": rid,
         "version": version,
-        "game": _game_section(builds, compatibility),
+        "game": _game_section(builds, compatibility, exe),
         "changes": [change],
     }
     if requires:
@@ -79,8 +80,8 @@ def make_recipe(
     return recipe_path
 
 
-def _game_section(builds, compatibility):
-    game = {"exe": "AssettoCorsaEVO.exe"}
+def _game_section(builds, compatibility, exe="AssettoCorsaEVO.exe"):
+    game = {"exe": exe}
     if compatibility is not None:
         game["compatibility"] = compatibility
     elif builds:
@@ -118,6 +119,10 @@ class FakeInstall:
 
     def label(self) -> str:
         return "9.9.9+release.1"
+
+
+class ServerFakeInstall(FakeInstall):
+    exe_name = "AssettoCorsaEVOServer.exe"
 
 
 class Base(unittest.TestCase):
@@ -429,6 +434,49 @@ class ParameterTests(Base):
             cli.apply_overrides([recipe], ["other.value=1"])
         with self.assertRaises(recipemod.RecipeError):
             cli.apply_overrides([recipe], ["param-patch.nope=1"])
+
+    def test_float64_parameter_round_trip(self):
+        self.exe.write_bytes(b"\x90" * 16 + b"ABCDEFGH" + b"\x00" * 8 + b"\x90" * 16)
+        raw = {
+            "schema": 1,
+            "id": "param64-patch",
+            "name": "64-bit parameter patch",
+            "version": "1.0.0",
+            "parameters": [
+                {
+                    "id": "value",
+                    "type": "float",
+                    "default": 12.5,
+                    "min": 1,
+                    "max": 100,
+                    "step": 0.5,
+                }
+            ],
+            "changes": [
+                {
+                    "kind": "bytes",
+                    "file": "AssettoCorsaEVO.exe",
+                    "anchors": ["41 42 43 44 45 46 47 48"],
+                    "write_at": 8,
+                    "expect": "00 00 00 00 00 00 00 00",
+                    "patch": [{"param": "value", "as": "float64le"}],
+                }
+            ],
+        }
+        folder = self.lib / raw["id"]
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "recipe.json"
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        recipe = recipemod.load_recipe(path)
+        self.assertEqual(recipe.changes[0].patch, struct.pack("<d", 12.5))
+        recipe = recipe.with_values({"value": 25.75})
+        self.assertEqual(self.apply(recipe)[0]["status"], "applied")
+        self.assertEqual(
+            self.exe.read_bytes()[24:32], struct.pack("<d", 25.75)
+        )
+        self.assertEqual(
+            engine.revert_patch(self.store, "param64-patch")["status"], "reverted"
+        )
 
     def test_unknown_parameter_in_segment_is_rejected(self):
         good = self.make_param_recipe()
@@ -1396,6 +1444,160 @@ class LoosePatchTests(Base):
         )
 
 
+class DedicatedServerTests(Base):
+    """Recipes can target the dedicated server without affecting the game."""
+
+    def _server_recipe(self, rid="server-patch", **kwargs):
+        kwargs.setdefault("target_file", "AssettoCorsaEVOServer.exe")
+        kwargs.setdefault("exe", "AssettoCorsaEVOServer.exe")
+        return self.recipe(rid=rid, **kwargs)
+
+    def _server_install(self):
+        directory = self.root / "server"
+        directory.mkdir()
+        (directory / "AssettoCorsaEVOServer.exe").write_bytes(
+            b"\x90" * 64 + FUNCTION + b"\x90" * 64
+        )
+        install = ServerFakeInstall(directory)
+        store = storemod.Store(directory, root=self.root / "state")
+        return install, store
+
+    def test_recipes_default_to_the_game(self):
+        recipe = self.recipe(anchors=[ANCHOR], guards=GUARDS)
+        self.assertEqual(recipe.target, "game")
+        server = self._server_recipe(anchors=[ANCHOR], guards=GUARDS)
+        self.assertEqual(server.target, "server")
+
+    def test_server_recipe_is_unavailable_without_server_install(self):
+        from acpatches.gui import scanner
+
+        self._server_recipe(anchors=[ANCHOR], guards=GUARDS)
+        result = scanner.scan(self.lib, self.install, self.store)
+        row = next(row for row in result.rows if row.id == "server-patch")
+        self.assertEqual(row.kind, scanner.KIND_UNAVAILABLE)
+        self.assertEqual(row.target, "server")
+        self.assertIn("Dedicated server not installed", row.detail)
+        self.assertFalse(row.selectable)
+        self.assertFalse(row.actionable)
+        self.assertEqual(row.label, "Unavailable")
+        self.assertIsNone(result.server_dir)
+        self.assertEqual(result.server_build, "")
+
+    def test_game_patch_still_available_when_server_is_missing(self):
+        from acpatches.gui import scanner
+
+        self.recipe(rid="game-patch", anchors=[ANCHOR], guards=GUARDS)
+        self._server_recipe(anchors=[ANCHOR], guards=GUARDS)
+        result = scanner.scan(self.lib, self.install, self.store)
+        by_id = {row.id: row for row in result.rows}
+        self.assertEqual(by_id["game-patch"].kind, scanner.KIND_APPLICABLE)
+        self.assertEqual(by_id["game-patch"].target, "game")
+        self.assertEqual(by_id["server-patch"].kind, scanner.KIND_UNAVAILABLE)
+
+    def test_server_recipe_scans_applies_and_reverts_on_server(self):
+        from acpatches.gui import scanner
+
+        server_install, server_store = self._server_install()
+        server_exe = server_install.path_of("AssettoCorsaEVOServer.exe")
+        original = server_exe.read_bytes()
+        game_original = self.exe.read_bytes()
+        recipe = self._server_recipe(anchors=[ANCHOR], guards=GUARDS)
+        result = scanner.scan(
+            self.lib,
+            self.install,
+            self.store,
+            server_install=server_install,
+            server_store=server_store,
+        )
+        row = next(row for row in result.rows if row.id == "server-patch")
+        self.assertEqual(row.kind, scanner.KIND_APPLICABLE)
+        self.assertEqual(row.target, "server")
+        self.assertEqual(result.server_dir, str(server_install.directory))
+
+        plans = engine.plan_set([recipe], server_install, server_store.load())
+        self.assertEqual(engine.apply_plans(plans, server_store)[0]["status"], "applied")
+        self.assertNotEqual(server_exe.read_bytes(), original)
+        self.assertEqual(self.exe.read_bytes(), game_original)
+        self.assertEqual(engine.status(server_store)[0]["status"], "applied")
+        self.assertEqual(engine.revert_patch(server_store, "server-patch")["status"], "reverted")
+        self.assertEqual(server_exe.read_bytes(), original)
+
+    def test_server_recipe_resolves_when_game_is_missing(self):
+        from acpatches.gui import scanner
+
+        server_install, server_store = self._server_install()
+        self.recipe(rid="game-patch", anchors=[ANCHOR], guards=GUARDS)
+        self._server_recipe(anchors=[ANCHOR], guards=GUARDS)
+        result = scanner.scan(
+            self.lib,
+            None,
+            None,
+            server_install=server_install,
+            server_store=server_store,
+        )
+        by_id = {row.id: row for row in result.rows}
+        self.assertEqual(by_id["game-patch"].kind, scanner.KIND_UNAVAILABLE)
+        self.assertEqual(by_id["server-patch"].kind, scanner.KIND_APPLICABLE)
+        self.assertEqual(by_id["server-patch"].target, "server")
+
+    def test_server_recipe_is_refused_on_game_install(self):
+        recipe = self._server_recipe(anchors=[ANCHOR], guards=GUARDS)
+        plan = engine.plan_recipe(recipe, self.install)
+        self.assertFalse(plan.ok)
+        self.assertTrue(
+            any("targets 'AssettoCorsaEVOServer.exe'" in error for error in plan.errors)
+        )
+
+
+class TargetDetectionTests(unittest.TestCase):
+    def test_exe_mapping_and_specs(self):
+        from acpatches import target
+
+        self.assertEqual(target.target_for_exe("AssettoCorsaEVO.exe"), target.GAME)
+        self.assertEqual(
+            target.target_for_exe("assettocorsaevoserver.EXE"), target.SERVER
+        )
+        self.assertEqual(target.target_spec(target.GAME).appid, "3058630")
+        self.assertEqual(target.target_spec(target.SERVER).appid, "4564210")
+        self.assertEqual(target.target_spec(target.SERVER).dir_flag, "--server-dir")
+
+    def test_finds_server_dir_without_game_dir(self):
+        from acpatches import target
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            server = root / "steamapps" / "common" / target.SERVER_DIR_NAME
+            server.mkdir(parents=True)
+            (server / target.SERVER_EXE_NAME).write_bytes(b"MZ")
+            with mock.patch.object(target, "_steam_root", return_value=root):
+                self.assertEqual(target.find_server_dir(), server)
+                self.assertIsNone(target.find_game_dir())
+
+    def test_server_install_reads_the_server_manifest(self):
+        from acpatches import target
+        from test_verify import make_exe
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            server = root / "steamapps" / "common" / target.SERVER_DIR_NAME
+            server.mkdir(parents=True)
+            (server / target.SERVER_EXE_NAME).write_bytes(
+                make_exe(b"\x90" * 16, "0.10.2+release.122")
+            )
+            steamapps = root / "steamapps"
+            (steamapps / "appmanifest_3058630.acf").write_text(
+                '"buildid" "27449094"\n', encoding="utf-8"
+            )
+            (steamapps / "appmanifest_4564210.acf").write_text(
+                '"buildid" "27449200"\n', encoding="utf-8"
+            )
+            install = target.Install(server, target=target.SERVER)
+            self.assertEqual(install.target, target.SERVER)
+            self.assertEqual(install.steam_buildid(), "27449200")
+            self.assertIn("steam:27449200", install.identifiers())
+            self.assertNotIn("steam:27449094", install.identifiers())
+
+
 class RunningProcessTests(unittest.TestCase):
     def test_empty_name_is_not_running(self):
         from acpatches import target
@@ -1519,22 +1721,30 @@ class RealExecutableTests(unittest.TestCase):
     def test_shipped_recipe_resolves(self):
         from acpatches import recipe as recipemod
         from acpatches import store as storemod
+        from acpatches import target
 
         path = pathlib.Path(__file__).resolve().parents[1] / "patches"
         found = recipemod.discover(path)
-        store = storemod.Store(self.install.directory)
-        state = store.load().get("patches", {})
+        installs = {target.GAME: self.install}
+        server_dir = target.find_server_dir()
+        if server_dir is not None:
+            installs[target.SERVER] = target.Install(server_dir, target=target.SERVER)
         for recipe in found:
+            install = installs.get(recipe.target)
+            if install is None:
+                continue
+            store = storemod.Store(install.directory)
+            state = store.load().get("patches", {})
             entry = state.get(recipe.id)
             if entry and entry.get("version") != recipe.version:
                 # An applied patch recorded from an older recipe version is
                 # checked against the reconstructed pre-patch content; that is
                 # also what an in-place update uses.
-                plan = engine.plan_update(recipe, self.install, entry, store)
+                plan = engine.plan_update(recipe, install, entry, store)
             else:
                 # A patch this tool already applied resolves through its recorded
                 # state; everything else must resolve against the bytes on disk.
-                plan = engine.plan_recipe(recipe, self.install, entry)
+                plan = engine.plan_recipe(recipe, install, entry)
             # clean (unpatched) or patched (already applied, by us or another
             # tool) are both acceptable; unresolved or ambiguous are not.
             if recipe.deprecated and entry is None:

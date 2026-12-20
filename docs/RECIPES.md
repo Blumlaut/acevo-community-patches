@@ -99,6 +99,21 @@ automatically — tick or pass both patches, or apply the dependency first.
 }
 ```
 
+`exe` names the executable the recipe targets and therefore selects which install it
+patches:
+
+| `exe` | target |
+| --- | --- |
+| `AssettoCorsaEVO.exe` (default when omitted) | the game |
+| `AssettoCorsaEVOServer.exe` | the dedicated server |
+
+Existing recipes that omit `game.exe` are client/game patches, as before; no schema
+change is needed. Reusable changes such as `file`, `payload`, `loose` and packaged
+`bytes` still use paths relative to that target's folder (`content.kspkg`,
+`uiresources/...`, and so on). The app detects both installs separately and keeps one
+state folder per install. If the dedicated server isn't installed, server recipes are
+listed as *Unavailable* and cannot be ticked or applied.
+
 `compatibility` is either the string `"generic"` (the patch is not tied to a game
 version) or a list of identifiers. The patch applies only when **one** of them matches
 the detected install; otherwise it is refused and shown as *Different game version*.
@@ -112,8 +127,11 @@ Accepted identifiers:
 | `sha256:<64 hex>` | the exact executable | strictest; also changes with re-downloads |
 | `build:<8 hex>:<size>` | the executable's build stamp and size | survives a re-download of the same build |
 
-Find the current values with `acpatches game`. `tested_with` is informational: it records
-what a patch was verified against without restricting it.
+Find the current values with `acpatches game` for the game, or
+`acpatches game --target server` for the dedicated server (`--server-dir <path>` also
+overrides Steam detection). The dedicated server reads its Steam build id from its own
+manifest (app `4564210`), so `steam:` values differ from the game's. `tested_with` is
+informational: it records what a patch was verified against without restricting it.
 
 Prefer `version:` or `steam:` when a patch depends on specific game code or content, and
 `"generic"` when it only depends on something stable you have anchored properly. The
@@ -217,10 +235,11 @@ be either a hex string (the existing form) or a list of hex strings and paramete
 ]
 ```
 
-Supported encodings are `float32le`, `int32le` and `uint32le`, all exactly four bytes.
-A float parameter must use `float32le`; an integer parameter must use `int32le` or
-`uint32le`. The resolved patch must be exactly as long as `expect`, so a parameter can
-never change the size of an edit or the file layout.
+Supported encodings are `float32le` (four bytes), `float64le` (eight bytes),
+`int32le` and `uint32le` (four bytes). A float parameter can use `float32le` or
+`float64le` as long as the slot matches the target value; an integer parameter must use
+`int32le` or `uint32le`. The resolved patch must be exactly as long as `expect`, so a
+parameter can never change the size of an edit or the file layout.
 
 Parameters are validated when the recipe loads: defaults and bounds must be finite,
 `min` must be below `max`, the default must be inside the range, and every referenced
@@ -300,6 +319,7 @@ To find the entry you want:
 ```bash
 acpatches pkg list --filter eifel            # what is in the package
 acpatches pkg extract "system\camerasettings.camerasettings" --out camerasettings.bin
+acpatches pkg --target server list --filter serverconfig   # the dedicated server package
 ```
 
 ### `kind: "file"`
@@ -446,8 +466,8 @@ wins; equal versions keep the bundled/local copy. This keeps a local checkout's 
 from being hidden by a stale downloaded library, while still letting downloaded updates
 override the older patches bundled with the app.
 
-One state folder per game folder (keyed by its path), so a second install never shares a
-backup. `status` compares the recorded state against the files on disk and reports
+One state folder per game or dedicated server folder (keyed by its path), so a second
+install never shares a backup. `status` compares the recorded state against the files on disk and reports
 `drifted` when something else changed them. Planning, apply, update and the GUI scan
 reconcile the record first: when the patched bytes are no longer present (a Steam update,
 a manual verify, another tool) the stale record and its backups are dropped instead of

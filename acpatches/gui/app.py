@@ -13,6 +13,7 @@ import pathlib
 import sys
 
 from .. import library
+from .. import target as target_mod
 from . import scanner
 from .window import MainWindow
 
@@ -29,6 +30,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="recipe library folder (repeatable; overrides the default catalog)",
     )
     parser.add_argument("--game-dir", default=None)
+    parser.add_argument(
+        "--server-dir",
+        default=None,
+        help="Assetto Corsa EVO Dedicated Server folder",
+    )
     parser.add_argument(
         "--theme", choices=["system", "light", "dark"], default="system"
     )
@@ -86,12 +92,21 @@ def main(argv: list[str] | None = None) -> int:
             "library_dir": library.library_dir(),
             "state_path": library.default_state_path(),
         }
-    window = MainWindow(patch_dirs, args.game_dir, colors, **(sync or {}))
+    window = MainWindow(
+        patch_dirs, args.game_dir, colors, server_dir=args.server_dir, **(sync or {})
+    )
 
     if args.self_test or args.screenshot:
-        install = window._install()
-        store = window._store(install) if install else None
-        result = scanner.scan(patch_dirs, install, store)
+        installs = window._installs()
+        game = installs[target_mod.GAME]
+        server = installs[target_mod.SERVER]
+        result = scanner.scan(
+            patch_dirs,
+            game,
+            window._store(game) if game else None,
+            server_install=server,
+            server_store=window._store(server) if server else None,
+        )
         window.result = result
         window.model.set_rows(result.rows)
         window._update_summary()
@@ -108,9 +123,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"patch dirs: {', '.join(str(d) for d in patch_dirs)}")
         print(f"game dir  : {result.game_dir or '(not found)'}")
         print(f"build     : {result.build or '-'}")
+        print(f"server dir: {result.server_dir or '(not found)'}")
+        print(f"server    : {result.server_build or '-'}")
         print(f"patches   : {len(result.rows)}")
         for row in result.rows:
-            print(f"  {row.kind:12} {row.id}  {row.detail}")
+            print(f"  {row.kind:12} {row.target:6} {row.id}  {row.detail}")
         if result.errors:
             print("errors    :", "; ".join(result.errors))
         if args.screenshot:
