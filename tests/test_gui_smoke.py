@@ -465,6 +465,26 @@ class WindowTests(Base):
         self.assertEqual(self.window.patch_dirs, [self.lib, target])
         self.assertIn("1 skipped", self.window.statusBar().currentMessage())
 
+    def test_patch_check_retries_skipped_recipes_after_app_update(self):
+        from acpatches import __version__
+
+        sha = "a" * 40
+        calls = []
+        self.window.library_dir = self.root / "downloaded"
+        self.window._library_manual = False
+        self.window._install_patch_updates = lambda value: calls.append(value)
+        state = {
+            "commit": sha,
+            "app_version": "0.0.1",
+            "skipped": ["future: needs app v0.9.2"],
+        }
+        self.window._on_patch_checked((state, sha))
+        self.assertEqual(calls, [sha])
+        self.window._library_syncing = False
+        state["app_version"] = __version__
+        self.window._on_patch_checked((state, sha))
+        self.assertEqual(calls, [sha])
+
     def test_checkbox_toggle_via_model(self):
         result = scanner.scan(self.lib, self.window._install(), None)
         self.window.model.set_rows(result.rows)

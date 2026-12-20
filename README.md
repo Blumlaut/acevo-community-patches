@@ -54,6 +54,11 @@ patches** downloads them, refreshes the list, and marks applied patches with **U
 available**. You can also check again from **Help → Check for patch updates…**. What you
 have applied stays as it is until you update it.
 
+Patches that need a newer app version are skipped when downloading and kept at the copy
+you already had, if any. After the app itself is updated, the app silently checks the
+same patches again and installs the ones it can now use, without asking about the same
+update twice.
+
 On launch, the app also briefly checks GitHub for a newer release of the app itself. If
 one exists, it shows a small notice linking to the releases page; it never downloads or
 installs app updates automatically.

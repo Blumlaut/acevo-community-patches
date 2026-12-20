@@ -182,6 +182,21 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(len(skipped), 1)
         self.assertFalse((staging / "same").exists())
 
+    def test_skipped_recipe_keeps_its_previous_copy(self):
+        previous = self.root / "previous"
+        staging = self.root / "staging"
+        self._write(previous, "existing", version="1.0.0")
+        self._write(staging, "existing", version="2.0.0", min_app="99.0.0")
+        self._write(staging, "brand-new", version="1.0.0", min_app="99.0.0")
+        kept, skipped = library.prepare_staging(
+            staging, None, "0.8.2", previous_root=previous
+        )
+        self.assertEqual(sorted(kept), ["existing"])
+        self.assertEqual(kept["existing"].version, "1.0.0")
+        self.assertEqual(len(skipped), 2)
+        self.assertTrue((staging / "existing" / "recipe.json").is_file())
+        self.assertFalse((staging / "brand-new").exists())
+
 
 class InstallTests(unittest.TestCase):
     def setUp(self):
@@ -195,7 +210,7 @@ class InstallTests(unittest.TestCase):
             bundled_root=kwargs.pop("bundled_root", None),
             target_dir=self.target,
             state_path=self.state,
-            app_version="0.8.2",
+            app_version=kwargs.pop("app_version", "0.8.2"),
             opener=FakeOpener(zip_bytes=snapshot, **kwargs),
         )
 
@@ -232,16 +247,42 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.target / "beta").exists())
         self.assertEqual(library.load_state(self.state)["commit"], SHA)
 
-    def test_unusable_snapshot_keeps_the_previous_library(self):
+    def test_all_skipped_snapshot_keeps_the_previous_library(self):
         self._install(patches_snapshot({"alpha": None}))
-        # A snapshot whose only recipe needs a newer app is refused as a whole.
+        # A snapshot whose only recipe needs a newer app keeps the old library
+        # but remembers the commit so the update prompt does not repeat.
         files = {
             "patches/future/recipe.json": recipe_json("future", min_app="99.0.0").encode()
         }
-        with self.assertRaises(RuntimeError):
-            self._install(snapshot_bytes(files), sha=NEXT_SHA)
+        report = self._install(snapshot_bytes(files), sha=NEXT_SHA)
+        self.assertFalse(report.changed)
+        self.assertEqual(len(report.skipped), 1)
         self.assertTrue((self.target / "alpha" / "recipe.json").is_file())
-        self.assertEqual(library.load_state(self.state)["commit"], SHA)
+        state = library.load_state(self.state)
+        self.assertEqual(state["commit"], NEXT_SHA)
+        self.assertEqual(state["installed"], {"alpha": "1.0.0"})
+        self.assertEqual(state["skipped"], report.skipped)
+
+    def test_skipped_recipe_is_retried_after_an_app_update(self):
+        files = {
+            "patches/future/recipe.json": recipe_json("future", min_app="0.9.0").encode()
+        }
+        snapshot = snapshot_bytes(files)
+        report = self._install(snapshot, app_version="0.8.2")
+        self.assertEqual(report.added, [])
+        self.assertEqual(len(report.skipped), 1)
+        state = library.load_state(self.state)
+        self.assertEqual(state["app_version"], "0.8.2")
+        self.assertTrue(library.retry_pending(state, "0.9.0"))
+        self.assertFalse(library.retry_pending(state, "0.8.2"))
+
+        report = self._install(snapshot, app_version="0.9.0")
+        self.assertEqual(report.added, ["future"])
+        self.assertEqual(report.skipped, [])
+        self.assertTrue((self.target / "future" / "recipe.json").is_file())
+        state = library.load_state(self.state)
+        self.assertEqual(state["app_version"], "0.9.0")
+        self.assertFalse(library.retry_pending(state, "0.9.0"))
 
     def test_rejects_a_bad_sha_before_network(self):
         opener = FakeOpener(zip_bytes=patches_snapshot({"alpha": None}))
@@ -271,6 +312,17 @@ class StateTests(unittest.TestCase):
         state = library.load_state(path)
         self.assertEqual(state["commit"], SHA)
         self.assertEqual(state["installed"], {"a": "1.0.0"})
+
+    def test_retry_pending_only_after_app_change_with_skips(self):
+        self.assertFalse(library.retry_pending({}, "0.9.0"))
+        self.assertTrue(
+            library.retry_pending({"commit": SHA, "installed": {}}, "0.9.0")
+        )
+        skipped = {"commit": SHA, "app_version": "0.8.0", "skipped": ["x: nope"]}
+        self.assertTrue(library.retry_pending(skipped, "0.9.0"))
+        self.assertFalse(library.retry_pending(skipped, "0.8.0"))
+        clean = {"commit": SHA, "app_version": "0.8.0", "skipped": []}
+        self.assertFalse(library.retry_pending(clean, "0.9.0"))
 
 
 class CatalogTests(unittest.TestCase):

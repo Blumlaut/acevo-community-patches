@@ -1366,6 +1366,11 @@ class MainWindow(QMainWindow):
         state, sha = result
         previous = str(state.get("commit") or "")
         if sha == previous:
+            if library.retry_pending(state, __version__):
+                # Same commit, but this app version may now understand recipes
+                # the last sync skipped. Install silently without asking again.
+                self._install_patch_updates(sha)
+                return
             manual = self._library_manual
             self._finish_patch_sync()
             if manual:

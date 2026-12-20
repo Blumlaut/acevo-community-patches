@@ -46,7 +46,9 @@ first app release that has the fix:
 ```
 
 Older apps skip that patch when they sync the patch library and keep whatever copy they
-had before. Bundled patches never need it. It is a simple dotted version, with no suffix.
+had before. The skipped patch is downloaded again after the app updates to a newer
+version, without asking about the same patch update twice. Bundled patches never need it.
+It is a simple dotted version, with no suffix.
 
 ### `state`
 
@@ -454,7 +456,7 @@ where the newest recipe file wins by review, not by search order.
 ```
 %LOCALAPPDATA%\ACEVO-Community-Patches\
   patches\                      downloaded patch library
-  patches.json                  last synced commit and installed patch versions
+  patches.json                  last synced commit, syncing app version, skipped recipes and installed patch versions
   <install key>\
     state.json                  what this tool applied, with original bytes
     backups\<patch id>\<file>.<sha>.bak    whole files, for kind "file"

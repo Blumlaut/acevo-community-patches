@@ -133,6 +133,23 @@ def load_state(path: str | pathlib.Path) -> dict:
     return raw
 
 
+def retry_pending(state: dict, app_version: str) -> bool:
+    """True when this app version should re-evaluate an already synced commit.
+
+    Recipes skipped because this app was too old are worth downloading again
+    after the app updates; without checking the app version, the saved commit
+    would hide them forever. State files from builds that did not record the
+    app version are retried once so they recover as well.
+    """
+    if not state or not state.get("commit"):
+        return False
+    if state.get("app_version") == app_version:
+        return False
+    if "app_version" not in state:
+        return True
+    return bool(state.get("skipped"))
+
+
 def save_state(path: str | pathlib.Path, state: dict) -> None:
     target = pathlib.Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -277,27 +294,60 @@ def prepare_staging(
     staging: str | pathlib.Path,
     bundled_root: str | pathlib.Path | None,
     app_version: str,
+    previous_root: str | pathlib.Path | None = None,
 ) -> tuple[dict[str, Recipe], list[str]]:
-    """Drop recipes this app cannot run, and ones a newer bundled copy replaces."""
+    """Drop recipes this app cannot run, and ones a newer bundled copy replaces.
+
+    A skipped recipe keeps the copy from the previous library when there is one,
+    so an app that is too old to read a new recipe still sees the older version
+    it could run before.
+    """
     staging = pathlib.Path(staging)
     bundled = _load_recipes(pathlib.Path(bundled_root)) if bundled_root else {}
     kept: dict[str, Recipe] = {}
     skipped: list[str] = []
     for candidate in sorted(staging.rglob("recipe.json")):
         folder = candidate.parent
+        relative = folder.relative_to(staging)
         try:
             recipe = recipes_mod.load_recipe(candidate)
         except RecipeError as exc:
             skipped.append(f"{folder.name}: {exc}")
-            _rule_if_safe(staging, folder)
+            _keep_previous_copy(staging, folder, relative, previous_root, kept)
             continue
         reason = _skip_reason(recipe, bundled, app_version)
         if reason is not None:
             skipped.append(f"{recipe.id}: {reason}")
-            _rule_if_safe(staging, folder)
+            _keep_previous_copy(staging, folder, relative, previous_root, kept)
             continue
         kept[recipe.id] = recipe
     return kept, skipped
+
+
+def _keep_previous_copy(
+    staging: pathlib.Path,
+    folder: pathlib.Path,
+    relative: pathlib.Path,
+    previous_root: str | pathlib.Path | None,
+    kept: dict[str, Recipe],
+) -> None:
+    """Replace a skipped recipe folder with the previous library's copy, if any."""
+    _rule_if_safe(staging, folder)
+    if previous_root is None:
+        return
+    source = pathlib.Path(previous_root) / relative
+    if not (source / "recipe.json").is_file():
+        return
+    try:
+        shutil.copytree(source, folder)
+        previous = recipes_mod.load_recipe(folder / "recipe.json")
+    except (OSError, RecipeError):
+        shutil.rmtree(folder, ignore_errors=True)
+        return
+    if previous.id in kept:
+        shutil.rmtree(folder, ignore_errors=True)
+        return
+    kept[previous.id] = previous
 
 
 def _rule_if_safe(staging: pathlib.Path, folder: pathlib.Path) -> None:
@@ -347,6 +397,7 @@ def install_snapshot(
     state_file = pathlib.Path(state_path) if state_path else default_state_path()
     previous = load_state(state_file)
     target.parent.mkdir(parents=True, exist_ok=True)
+    old_versions = {str(k): str(v) for k, v in (previous.get("installed") or {}).items()}
 
     report = UpdateReport(commit=sha, library_dir=target)
     with tempfile.TemporaryDirectory(dir=str(target.parent), prefix="patches-sync-") as work:
@@ -355,14 +406,19 @@ def install_snapshot(
         fetch_snapshot(sha, zip_path, timeout=timeout, opener=opener)
         staging = work_dir / "staging"
         extract_patches(zip_path, staging)
-        kept, skipped = prepare_staging(staging, bundled_root, app_version)
+        kept, skipped = prepare_staging(
+            staging, bundled_root, app_version, previous_root=target
+        )
         report.skipped = skipped
-        if not kept:
-            raise RuntimeError("snapshot contains no usable patches")
-        install_staging(staging, target)
+        if kept:
+            install_staging(staging, target)
+            new_versions = {rid: recipe.version for rid, recipe in kept.items()}
+        else:
+            # Nothing in this snapshot runs on this app version yet. Keep the
+            # installed library and remember the commit so the next launch does
+            # not ask again; an app update will retry it.
+            new_versions = dict(old_versions)
 
-    old_versions = {str(k): str(v) for k, v in (previous.get("installed") or {}).items()}
-    new_versions = {rid: recipe.version for rid, recipe in kept.items()}
     report.added = sorted(rid for rid in new_versions if rid not in old_versions)
     report.updated = sorted(
         rid
@@ -375,6 +431,8 @@ def install_snapshot(
         {
             "commit": sha,
             "checked_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            "app_version": app_version,
+            "skipped": report.skipped,
             "installed": new_versions,
         },
     )

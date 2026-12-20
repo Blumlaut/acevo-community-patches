@@ -56,7 +56,8 @@ python -m unittest discover -s tests      # 176 tests, ~15 s
 - `test_kspkg.py` — package read/write against synthetic packages; payload replacement;
   whole-file hash equality after revert; read-only checks against the real package
 - `test_library.py` — patch-library sync against synthetic snapshots and a fake opener:
-  commit parsing, zip traversal, skipped recipes, rollback on failure, overlay order
+  commit parsing, zip traversal, skipped recipes and their retry after app updates,
+  rollback on failure, overlay order
 - `test_net.py` — bundled CA context and default HTTPS opener wiring
 - `test_presets.py` — preset file save/load/delete and rejection of malformed data
 - `test_gui_smoke.py` — window builds, scans, checkboxes toggle via real mouse clicks,
