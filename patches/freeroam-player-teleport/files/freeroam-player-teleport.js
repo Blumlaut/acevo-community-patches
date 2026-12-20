@@ -7,12 +7,18 @@
     const COORD_MIN_UNITS = -131072;
     const COORD_MAX_UNITS = 131071;
     const TELEPORT_OFFSET_M = 8;
+    const ROAD_SNAP_MAX_DISTANCE_M = 150;
+    const ROAD_NETWORK_TIMEOUT_MS = 900;
+    const ROAD_RETRY_DELAY_MS = 30000;
     const POPUP_ID = "acevo-player-popup";
     const UI_FONT = "rajdhani,sans-serif";
 
     let popup = null;
     let popupToken = 0;
     let openTarget = null;
+    let roadNetworkCache = null;
+    let roadNetworkPromise = null;
+    let roadNetworkRetryAfter = 0;
 
     function log(...args) {
         try {
@@ -272,34 +278,205 @@
         popup.style.top = Math.round(top) + "px";
     }
 
+    function headingOffset(x, z, angle) {
+        const radians = Number(angle) * Math.PI / 180;
+        if (!Number.isFinite(radians)) return {x: x, z: z + TELEPORT_OFFSET_M};
+        // Map markers are drawn with CSS rotate(car_angle); the arrow points up (-y).
+        return {
+            x: x - Math.sin(radians) * TELEPORT_OFFSET_M,
+            z: z + Math.cos(radians) * TELEPORT_OFFSET_M,
+        };
+    }
+
+    function normalizeRoads(response) {
+        if (!response) return null;
+        const roads = [];
+        for (const road of toArray(response.roads)) {
+            if (!road) continue;
+            const points = [];
+            for (const point of toArray(road.points)) {
+                if (!point) continue;
+                const x = Number(point.x);
+                const z = Number(point.y);
+                if (Number.isFinite(x) && Number.isFinite(z)) points.push({x: x, z: z});
+            }
+            if (points.length < 2) continue;
+            const cumulative = [0];
+            let total = 0;
+            for (let index = 1; index < points.length; index += 1) {
+                total += Math.hypot(points[index].x - points[index - 1].x, points[index].z - points[index - 1].z);
+                cumulative.push(total);
+            }
+            if (total > 0.01) roads.push({points: points, cumulative: cumulative, total: total});
+        }
+        return roads.length ? roads : null;
+    }
+
+    function requestRoadNetwork() {
+        if (roadNetworkCache) return Promise.resolve(roadNetworkCache);
+        if (roadNetworkPromise) return roadNetworkPromise;
+        if (Date.now() < roadNetworkRetryAfter) return Promise.resolve(null);
+        const engine = window.engine;
+        if (!engine || typeof engine.on !== "function" || typeof engine.trigger !== "function") {
+            return Promise.resolve(null);
+        }
+        roadNetworkPromise = new Promise((resolve) => {
+            let handler = null;
+            let timeoutId = 0;
+            let settled = false;
+            const finish = (roads) => {
+                if (settled) return;
+                settled = true;
+                if (timeoutId) window.clearTimeout(timeoutId);
+                try {
+                    if (handler && typeof handler.clear === "function") handler.clear();
+                    else if (typeof engine.off === "function") engine.off("FreeRoamResponseRoadNetwork");
+                } catch (error) {
+                    /* listener cleanup is best effort */
+                }
+                roadNetworkPromise = null;
+                if (roads) {
+                    roadNetworkCache = roads;
+                    roadNetworkRetryAfter = 0;
+                } else {
+                    roadNetworkRetryAfter = Date.now() + ROAD_RETRY_DELAY_MS;
+                }
+                resolve(roads);
+            };
+            timeoutId = window.setTimeout(() => finish(null), ROAD_NETWORK_TIMEOUT_MS);
+            try {
+                handler = engine.on("FreeRoamResponseRoadNetwork", (response) => {
+                    const roads = normalizeRoads(response);
+                    log("road network response", roads ? roads.length + " road(s)" : "unusable");
+                    finish(roads);
+                }, window);
+                sendCommand("RoadNetwork", {request: true});
+            } catch (error) {
+                log("road network request failed", error);
+                finish(null);
+            }
+        });
+        return roadNetworkPromise;
+    }
+
+    function nearestRoadPoint(roads, x, z) {
+        let best = null;
+        for (const road of roads) {
+            const points = road.points;
+            for (let index = 0; index < points.length - 1; index += 1) {
+                const a = points[index];
+                const b = points[index + 1];
+                const dx = b.x - a.x;
+                const dz = b.z - a.z;
+                const lengthSq = dx * dx + dz * dz;
+                if (lengthSq <= 1e-6) continue;
+                let t = ((x - a.x) * dx + (z - a.z) * dz) / lengthSq;
+                t = Math.max(0, Math.min(1, t));
+                const px = a.x + dx * t;
+                const pz = a.z + dz * t;
+                const distanceSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+                if (!best || distanceSq < best.distanceSq) {
+                    const length = Math.sqrt(lengthSq);
+                    best = {
+                        distanceSq: distanceSq,
+                        arc: road.cumulative[index] + length * t,
+                        tx: dx / length,
+                        tz: dz / length,
+                        road: road,
+                    };
+                }
+            }
+        }
+        return best;
+    }
+
+    function roadPointAt(road, arc) {
+        const points = road.points;
+        if (arc <= 0) return {x: points[0].x, z: points[0].z};
+        if (arc >= road.total) return {x: points[points.length - 1].x, z: points[points.length - 1].z};
+        let low = 0;
+        let high = road.cumulative.length - 1;
+        while (low + 1 < high) {
+            const middle = (low + high) >> 1;
+            if (road.cumulative[middle] <= arc) low = middle;
+            else high = middle;
+        }
+        const a = points[low];
+        const b = points[low + 1];
+        const span = road.cumulative[low + 1] - road.cumulative[low];
+        const t = span > 0 ? (arc - road.cumulative[low]) / span : 0;
+        return {x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t};
+    }
+
+    function roadSnapPosition(roads, x, z, angle) {
+        if (!roads || !roads.length) return null;
+        const nearest = nearestRoadPoint(roads, x, z);
+        if (!nearest || nearest.distanceSq > ROAD_SNAP_MAX_DISTANCE_M * ROAD_SNAP_MAX_DISTANCE_M) return null;
+        let arc = nearest.arc - TELEPORT_OFFSET_M;
+        const radians = Number(angle) * Math.PI / 180;
+        if (Number.isFinite(radians)) {
+            const forwardX = Math.sin(radians);
+            const forwardZ = -Math.cos(radians);
+            if (forwardX * nearest.tx + forwardZ * nearest.tz < 0) arc = nearest.arc + TELEPORT_OFFSET_M;
+        }
+        let point = roadPointAt(nearest.road, arc);
+        if (Math.hypot(point.x - x, point.z - z) < TELEPORT_OFFSET_M * 0.5) {
+            const other = roadPointAt(nearest.road, nearest.arc * 2 - arc);
+            if (Math.hypot(other.x - x, other.z - z) > Math.hypot(point.x - x, point.z - z)) point = other;
+        }
+        return point;
+    }
+
     function sendTargetCommand(label, mode) {
         const entry = currentTargetEntry();
         if (!entry) {
             refreshPopupTarget();
             return;
         }
-        let x = Number(entry.pos.coord_x);
-        let z = Number(entry.pos.coord_y);
-        if (teleport) {
-            // Offset along the target's heading so we do not land inside their car.
-            const angle = Number(entry.pos.car_angle);
-            const radians = Number.isFinite(angle) ? angle * Math.PI / 180 : 0;
-            x += Math.cos(radians) * TELEPORT_OFFSET_M;
-            z += Math.sin(radians) * TELEPORT_OFFSET_M;
-        }
-        const packed = packCoordinates(x, z);
-        if (packed === null) {
+        const teleport = mode === "teleport";
+        const capturedX = Number(entry.pos.coord_x);
+        const capturedZ = Number(entry.pos.coord_y);
+        if (!Number.isFinite(capturedX) || !Number.isFinite(capturedZ)) {
             refreshPopupTarget();
             return;
         }
-        const teleport = mode === "teleport";
-        closePopup();
-        sendCommand("NavigateTo", {
-            dest_type: "FreeRoamNavigationDest_TO_POI",
-            type: teleport ? "FreeRoamNavigationType_SHORT" : "FreeRoamNavigationType_FAST",
-            poi_id: fixed64Value(packed),
+        const send = (x, z, placement) => {
+            const packed = packCoordinates(x, z);
+            if (packed === null) {
+                refreshPopupTarget();
+                return;
+            }
+            closePopup();
+            sendCommand("NavigateTo", {
+                dest_type: "FreeRoamNavigationDest_TO_POI",
+                type: teleport ? "FreeRoamNavigationType_SHORT" : "FreeRoamNavigationType_FAST",
+                poi_id: fixed64Value(packed),
+            });
+            log(teleport ? "teleport request" : "navigate request", label, x, z, packed, placement);
+        };
+        if (!teleport) {
+            send(capturedX, capturedZ, "direct");
+            return;
+        }
+        setPopupStatus(translate("lblLoading", "Loading..."));
+        setActionsEnabled(false);
+        requestRoadNetwork().then((roads) => {
+            const current = currentTargetEntry() || entry;
+            let x = Number(current.pos.coord_x);
+            let z = Number(current.pos.coord_y);
+            if (!Number.isFinite(x) || !Number.isFinite(z)) {
+                x = capturedX;
+                z = capturedZ;
+            }
+            const angle = current.pos.car_angle;
+            const snapped = roads ? roadSnapPosition(roads, x, z, angle) : null;
+            if (snapped) {
+                send(snapped.x, snapped.z, "road");
+            } else {
+                const offset = headingOffset(x, z, angle);
+                send(offset.x, offset.z, "heading");
+            }
         });
-        log(teleport ? "teleport request" : "navigate request", label, x, z, packed);
     }
 
     function openPlayerPopup(entry, anchor) {
@@ -387,6 +564,7 @@
         popup = panel;
         setActionsEnabled(false);
         placePopup(anchor);
+        requestRoadNetwork();
         window.setTimeout(() => {
             if (popup === panel) placePopup(anchor);
         }, 60);

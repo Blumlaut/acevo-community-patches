@@ -4,9 +4,11 @@ Adds **Teleport** and **Navigate** buttons when you click another driver on the
 free-roam map, matching the buttons on landmark popups. You can click a driver
 marker on the map or that driver's row in the Players tab.
 
-- **Teleport** moves your car to that player's map coordinates, offset slightly
-along their heading so you do not spawn inside their car. The game resolves the
-ground height at the destination.
+- **Teleport** snaps the destination to the nearest road from the game's road
+network and places your car a few metres along the road away from the player, so
+you do not spawn inside their car. If road data is unavailable it falls back to
+an offset along the player's heading. The game resolves the ground height and
+applies its normal temporary teleport ghosting/collision protection.
 - **Navigate** starts route guidance to their current position.
 
 The buttons use the coordinates the game syncs for other players, so they keep
