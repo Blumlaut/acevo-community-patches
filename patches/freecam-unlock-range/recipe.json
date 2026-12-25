@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "freecam-unlock-range",
+  "name": "Free camera: unlock range from car",
+  "version": "1.0.0",
+  "authors": [
+    "Blumlaut"
+  ],
+  "description": "Removes the 50 m leash that keeps the free-roam free camera (F7, Free mode) close to your car, so you can fly as far as you like. Only the distance clamp is disabled; the camera's controls, movement and photo settings are unchanged. Terrain still only streams near the car and server traffic despawns about 800 m from the viewer, so very distant views can be incomplete.",
+  "game": {
+    "exe": "AssettoCorsaEVO.exe",
+    "compatibility": [
+      "version:0.10.2+release.122",
+      "steam:27449094"
+    ],
+    "tested_with": [
+      "version:0.10.2+release.122",
+      "steam:27449094"
+    ]
+  },
+  "changes": [
+    {
+      "kind": "bytes",
+      "file": "AssettoCorsaEVO.exe",
+      "region": ".text",
+      "anchors": [
+        "C5 FA 11 15 ?? ?? ?? ?? C5 FA 10 25 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ??"
+      ],
+      "write_at": 23,
+      "expect": "0F 84 E9 00 00 00",
+      "patch": "E9 EA 00 00 00 90",
+      "guards": [
+        "C5 F8 2F D4",
+        "C5 F2 5E DA"
+      ],
+      "guard_window": 128
+    }
+  ]
+}
