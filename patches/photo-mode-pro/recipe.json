@@ -2,25 +2,21 @@
   "schema": 1,
   "id": "photo-mode-pro",
   "name": "Photo mode: photographer controls and focus guide",
-  "version": "1.0.3",
+  "version": "2.0.0",
   "authors": [
     "Blumlaut"
   ],
-  "description": "Expands the free-camera / photo-mode panel with photographer controls for depth of field: standard f-numbers (f/1.2 to f/22) mapped to real aperture diameter from the current FOV, a logarithmic 0.3 m to 1000 m manual focus slider with fine nudge and hyperfocal/infinity buttons, autofocus readout for Focus on Car, near/far/hyperfocal depth-of-field guide with a live scale, bokeh strength, and the engine's hidden lens-effect fields (vignette, vignette radius, chromatic aberration, fisheye). Adds an optional centre-screen focus overlay. The stock 0..1 DOF slider and 0..75 m focus slider are replaced by these controls; all values use the same FreeCameraSettings fields as the stock controls, so the engine handles them exactly like the built-in controls. Needs Core: Loose file support.",
+  "description": "Rebuilds the free-camera / photo-mode panel as a single photographer-oriented GUI with five tabs, replacing every stock slider row: LENS (focal length 7-274 mm driving the engine FOV so lenses can be set up like real glass, e.g. 85 mm f/1.4, plus f-number aperture, bokeh, MF/AF focus with a logarithmic distance slider and hyperfocal/DoF guide), IMAGE (exposure, gamma, sharpening), COLOR (saturation, white balance, tint), FX (vignette, radius, chromatic aberration, fisheye, veil) and CAM (camera mode and roll). Every control writes the same FreeCameraSettings fields through the same command path as the stock panel; sliders have -/+ buttons and mouse-wheel nudges, the focal length is type-in, and the panel never takes keyboard focus except while the focal-length field is being edited, so the game's free-camera keyboard controls keep working. Adds an optional centre-screen focus guide overlay. Needs Core: Loose file support.",
   "requires": [
     "prefer-loose-overrides"
   ],
   "game": {
     "exe": "AssettoCorsaEVO.exe",
     "compatibility": [
-      "version:0.10.1+release.112",
-      "steam:27315482",
       "version:0.10.2+release.122",
       "steam:27449094"
     ],
     "tested_with": [
-      "version:0.10.1+release.112",
-      "steam:27315482",
       "version:0.10.2+release.122",
       "steam:27449094"
     ]
